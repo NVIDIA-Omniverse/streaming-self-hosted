@@ -1,10 +1,10 @@
-# OVCC chart 4.0.4 / image 3.0.2; S3 backend example with TLS enabled.
+# OVCC chart 4.0.5 / image 3.0.5; S3 backend example with TLS enabled.
 # Requires an existing gp3 class or STORAGE_CLASS override. Check EBS CSI,
 # node disk limits and provisioned IOPS/throughput; capacity is workload-specific.
 # Enable ServiceMonitor only if the cluster has its CRD and a compatible scraper.
 replicaCount: 1
 image:
-  tag: 3.0.2
+  tag: 3.0.5
 persistence:
   mode: pvc
   storageClassName: gp3

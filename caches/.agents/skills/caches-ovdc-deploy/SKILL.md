@@ -1,6 +1,8 @@
 ---
 name: caches-ovdc-deploy
-description: Deploy Omniverse Derived Cache (OVDC) 6.0.1 for Kit/write-render-worker shader caching on GKE, AKS, EKS or on-prem Kubernetes. Prepare a Helm deployment script with chart sizing presets and drivercachewrapper/UJITSO client values; optionally verify cold/warm cache use. Use for new OVDC deployments replacing GXCache, not legacy DDCS upgrades.
+description: Deploy Omniverse Derived Cache (OVDC) 6.0.3 for Kit/write-render-worker shader caching on GKE, AKS, EKS or on-prem Kubernetes. Prepare a Helm deployment script with chart sizing presets and drivercachewrapper/UJITSO client values; optionally verify cold/warm cache use. Use for new OVDC deployments replacing GXCache, not legacy DDCS upgrades.
+metadata:
+  author: "NVIDIA Omniverse contributors"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -10,18 +12,18 @@ description: Deploy Omniverse Derived Cache (OVDC) 6.0.1 for Kit/write-render-wo
 
 Deploy **Omniverse Derived Cache (OVDC)** using the `ovderivedcache` chart and
 `nvcr.io/nvidia/omniverse/ovderivedcache` image. The default chart version is
-`6.0.1`, matching the release manifest. The values use its CPU/RAM presets
-and were rendered against the selected 6.0.1 chart. Verify access and inspect
+`6.0.3`, matching the release manifest. The values use its CPU/RAM presets
+and were rendered against the selected 6.0.3 chart. Verify access and inspect
 `helm show values` / `helm template` for the exact artifact being deployed;
 these offline checks do not establish public availability or runtime sizing.
 Do not substitute the 6.0.0 chart or DDCS 5.x values for this preset profile.
 
 Use an NGC key with access to `nvidia/omniverse`; verify chart and image access
 rather than assuming a MEGA or SRTX key has the required entitlement.
-For a customer-managed mirror, use its repository and scoped credentials. Set `CACHES_HELM_REPO_NAME` to
-that chart repository and set `OVDC_IMAGE_REGISTRY`, `OVDC_IMAGE_REPOSITORY`
-and `OVDC_IMAGE_TAG` in the generated script; its explicit Helm flags take
-precedence over the platform values file. Chart
+For a customer-managed mirror, use its repository and scoped credentials.
+Set `CACHES_HELM_REPO_NAME` to that chart repository and set `image.registry`,
+`image.repository` and `image.tag` in a copy of the platform values file.
+In chart 6.0.3, set `image.overrideTag: true` to use an explicit tag. Chart
 and image versions are independent; render the values and confirm the full
 image reference before deployment.
 The legacy `caches-ddcs-deploy` skill remains available for DDCS 5.0.0.
@@ -87,7 +89,7 @@ anti-affinity).
 ### Sizing with chart presets
 
 Use `presets.cpu` and `presets.ram` as the primary sizing interface in
-`ovderivedcache` 6.0.1. The chart owns the corresponding RocksDB cache,
+`ovderivedcache` 6.0.3. The chart owns the corresponding RocksDB cache,
 write-buffer and thread settings. Set Kubernetes resource requests separately:
 the presets do not change them or reserve CPUs.
 
@@ -122,7 +124,7 @@ memory profile after the platform file and retain it on every upgrade:
 ```bash
 set -euo pipefail
 helm template ovdc "${CACHES_HELM_REPO_NAME:-nvidia-omniverse}/ovderivedcache" \
-  --version "${OVDC_CHART_VERSION:-6.0.1}" \
+  --version "${OVDC_CHART_VERSION:-6.0.3}" \
   -f references/ovdc-gcp-g4-values.yaml \
   -f references/ovdc-memory-64gb.yaml
 ```
@@ -130,7 +132,7 @@ helm template ovdc "${CACHES_HELM_REPO_NAME:-nvidia-omniverse}/ovderivedcache" \
 Use the chart's preset tables, then render and validate peak memory under the
 customer workload. CPU preset 8 is the chart maximum; it tunes engine threads
 and is not a CPU resource request. `useWriteBufferManager` is already true in
-6.0.1, so the values files inherit shared block/write memory without restating
+6.0.3, so the values files inherit shared block/write memory without restating
 that default. They also inherit plaintext gRPC and JWT-off defaults. OTLP
 exporters are explicitly disabled because their chart defaults target an
 unconfigured local collector.
@@ -183,7 +185,7 @@ Take inputs from the user's prompt first; if a required input is missing, try to
 | `GCP_PROJECT_ID` | GCP project ID | auto-detected from `gcloud config` |
 | `GPU_POOL` | Node pool for Kit test pod (OVDC placement is in the reference values file) | `gpu-pool` |
 | `CACHES_HELM_REPO_NAME` | Local Helm repo alias hosting the OVDC chart, from `helm repo list` | `nvidia-omniverse` |
-| `OVDC_CHART_VERSION` | OVDC chart version on NGC. Defaults from repo `image-manifest/manifest.yaml` keys `ovdc.helm-ovderivedcache` (`6.0.1`) and `ovdc.ovderivedcache` (`6.0.1`). Render the chart and verify the selected image. | `6.0.1` |
+| `OVDC_CHART_VERSION` | OVDC chart version on NGC. Defaults from repo `image-manifest/manifest.yaml` keys `ovdc.helm-ovderivedcache` (`6.0.3`) and `ovdc.ovderivedcache` (`6.0.3`). Render the chart and verify the selected image. | `6.0.3` |
 | `CACHE_PLATFORM` | Target platform for default values-file selection: `gke`, `aks`, `eks` or `onprem` | `gke` |
 | `OVDC_VALUES_FILE` | Reference values file passed via `helm install -f` | derived from `CACHE_PLATFORM` + `CACHE_STORAGE_MODE`: `CACHE_PLATFORM=aks` → `references/ovdc-aks-values.yaml` (`ovdc-premium-v2` created/reused by Step 3); `eks` → `references/ovdc-eks-values.yaml`, `onprem` → `references/ovdc-onprem-values.yaml`; GKE uses `references/ovdc-gcp-g4-values.yaml` for `pvc`, `references/ovdc-gcp-g4-no-pvc-values.yaml` for `ephemeral` |
 | `OVDC_REPLICAS` | Replica count | `1` |
@@ -213,7 +215,7 @@ Run it from the skill directory so bundled `references/` paths resolve.
 ## Workflow
 
 1. Select the existing GKE/AKS/EKS/on-prem cluster, storage mode, artifact source and preset
-   profile. Confirm the namespace/release and inspect the selected 6.0.1 chart.
+   profile. Confirm the namespace/release and inspect the selected 6.0.3 chart.
 2. Read `references/deployment.md` and assemble its ordered install steps into
    `ovdc-shader-cache.sh` beside `SKILL.md`. Keep all required values files in
    this skill. Handle `--teardown` before install steps and `--test` as opt-in.

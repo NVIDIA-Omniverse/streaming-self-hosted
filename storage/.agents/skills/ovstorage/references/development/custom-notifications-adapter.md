@@ -1,5 +1,12 @@
 # Custom Notifications Adapter Development Reference
 
+Choose the [release profile](../../GUIDE.md#release-selection) first. For profile `1.3.0`
+Aggregation 1.6.0 / Consumer 1.11.0 behavior, read [notification operations](../operations/notifications.md),
+including explicit authentication, negative acknowledgements, queue expiry and DLQ
+limits. The previous `published` profile uses Aggregation 1.5.6 / Consumer 1.10.0. Use the
+matching specifications before generating wire messages; do not infer new fields
+from the older illustrative snippets below.
+
 ## Overview
 
 The Omniverse Notifications Service is a distributed event messaging system that enables real-time event publishing and consumption across services. It consists of two independent components:
@@ -7,11 +14,12 @@ The Omniverse Notifications Service is a distributed event messaging system that
 1. **Event Aggregation Service** (Publisher API) -- accepts events from publishers and routes them to RabbitMQ
 2. **Event Consumer Service** (Consumer API) -- allows consumers to stream events from RabbitMQ with filtering and permissions
 
-**NGC Downloads** (separate packages):
-- **Consumer API**: https://catalog.ngc.nvidia.com/orgs/nvidia/teams/omniverse/resources/notifications-consumer-api
-- **Aggregation API**: https://catalog.ngc.nvidia.com/orgs/nvidia/teams/omniverse/resources/notifications-aggregation-api
-
-> **Full collection** (all services, charts, and API specs): https://catalog.ngc.nvidia.com/orgs/nvidia/teams/omniverse/collections/storage_apis
+**Contract acquisition:** use the [profile-specific resource coordinates](../apis/notifications-api.md#overview).
+The NGC inventory selected by profile `1.3.0` supplies `notifications-*` resources **1.0.0-beta.3**;
+the fixed previous profile retains beta.2. Inspect the selected proto, OpenAPI and
+imports before generating code. The beta.3 consumer contract includes negative
+acknowledgements and optional same-ID queue creation; older snippets are illustrative
+and do not define the new fields. Acquire resources through local NGC authentication.
 
 **Architecture:**
 
@@ -52,7 +60,7 @@ Events represent something that happened in your system. Each event has:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `event_type` | string | Yes | Identifier for the type of event (e.g., `storage.file.created`) |
+| `event_type` | string | Yes | Identifier for the type of event (e.g., `myapp.file.created`) |
 | `message` | JSON object | Yes | Event payload -- structure is defined by you |
 | `occurred_at` | timestamp | Yes | When the event occurred (ISO 8601, UTC) |
 | `resource` | object | No | Optional resource identifier for filtering. Contains `resource_id` (path-like string) |
@@ -63,27 +71,39 @@ Events represent something that happened in your system. Each event has:
 
 - Event types and message schemas are contracts between publishers and consumers
 - Publishers and consumers must agree on event type strings, message JSON structure, and resource_id path format
-- Recommended naming convention: `service.entity.action` (e.g., `storage.file.created`)
+- Recommended naming convention: `service.entity.action` (e.g., `myapp.file.created`)
+
+The `myapp.*` examples below are application-defined contracts. To consume events
+emitted by the released Storage Service, use its built-in `omni.storage.created`,
+`omni.storage.deleted`, `omni.storage.dir_created` and `omni.storage.dir_deleted`
+types and their documented payloads. A similar-looking custom event name does not
+inherit Storage event permission handling.
 
 ### Durable vs Non-Durable Queues
 
 **Non-Durable Queues:**
 - Temporary, created automatically when you start consuming
-- Only receive events that occur **while actively connected**
-- Automatically cleaned up after disconnection
+- Receive matching events while the queue exists; reconnect with the saved token
+  before the disconnected queue expires (20 seconds by default)
 - No setup required -- just start streaming
 - Best for: real-time UI notifications, live dashboards, development/testing
-- **Events occurring while disconnected are lost**
+- After expiry, recreate the stream using saved filters; events published while
+  the queue was absent cannot be recovered through it
 
 **Durable Queues:**
 - Persistent, must be explicitly created before use
-- Store events even when disconnected
-- Receive **all events from the time the queue was created**
-- Must be explicitly deleted when no longer needed
+- Retain matching events during disconnection subject to message TTL, queue
+  capacity, delivery limits and queue lifetime
+- Delete when no longer needed; by default the broker also deletes a queue after
+  24 hours without an attached consumer, discarding remaining messages
 - Best for: critical event processing, microservices, batch workflows, event-driven architectures
-- **No events are lost**
+- Persist both `queue_id` and `filter_groups`. On `404` / `NOT_FOUND`, recreate the
+  queue and recognize that recreation does not recover discarded events
 
-**Decision principle**: If missing an event would break your application or cause data inconsistency, use a durable queue. If events are only relevant "in the moment," use a non-durable queue.
+**Decision principle**: Use a durable queue when processing must resume after a
+disconnect, and size retention for the application's recovery window. Add source
+reconciliation when missing events would cause data inconsistency: durability and
+the bounded DLQ do not guarantee lossless delivery. See [queue bounds and recovery](../operations/notifications.md).
 
 ### Resource Filtering
 
@@ -133,9 +153,11 @@ metadata = [('authorization', f'Bearer {YOUR_TOKEN}')]
 
 **Step 1: Publish an Event**
 
+For authenticated curl examples, set `API_HEADERS_FILE` to an owner-readable file outside the repository containing the Authorization header supplied by the credential provider. Do not print it, enable tracing, or use curl `-L`: redirects must not forward the caller token to another origin. The argument contains only a file path; retain normal HTTPS certificate verification.
+
 ```bash
-curl -X POST https://your-aggregation-service.example.com/api/v1beta/events \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -X POST https://your-aggregation-service.example.com/api/v1beta/events \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -H "Content-Type: application/json" \
   -d '{
     "event": {
@@ -178,8 +200,8 @@ curl -X POST https://your-aggregation-service.example.com/api/v1beta/events \
 **Step 2: Consume Events (SSE)**
 
 ```bash
-curl -N https://your-consumer-service.example.com/api/v1beta/events/stream \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -N https://your-consumer-service.example.com/api/v1beta/events/stream \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -G --data-urlencode 'filter_groups=[{
     "event_type": "myapp.user.created",
     "filters": []
@@ -306,7 +328,7 @@ for response in responses:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `event_type` | string | Yes | Unique identifier for the event type (e.g., `storage.file.created`) |
+| `event_type` | string | Yes | Unique identifier for the event type (e.g., `myapp.file.created`) |
 | `message` | JSON object | Yes | Event payload -- structure defined by you |
 | `occurred_at` | timestamp | Yes | ISO 8601 timestamp in UTC (e.g., `2024-10-16T14:30:00Z`) |
 | `resource` | object | No | Contains `resource_id` -- a hierarchical, path-like identifier for filtering |
@@ -324,12 +346,12 @@ for response in responses:
 **Endpoint**: `POST /api/v1beta/events`
 
 ```bash
-curl -X POST https://your-aggregation-service.example.com/api/v1beta/events \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -X POST https://your-aggregation-service.example.com/api/v1beta/events \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -H "Content-Type: application/json" \
   -d '{
     "event": {
-      "event_type": "storage.file.created",
+      "event_type": "myapp.file.created",
       "message": {
         "file_name": "document.pdf",
         "file_size": 1024576,
@@ -350,7 +372,7 @@ curl -X POST https://your-aggregation-service.example.com/api/v1beta/events \
 {
   "result": {
     "event": {
-      "event_type": "storage.file.created",
+      "event_type": "myapp.file.created",
       "message": { ... },
       "occurred_at": "2024-10-16T14:30:00Z",
       "resource": { "resource_id": "/uploads/documents/document.pdf" }
@@ -406,7 +428,7 @@ timestamp.FromDatetime(datetime(2024, 10, 16, 14, 30, 0))
 
 # Create event
 event = event_publisher_pb2.Event(
-    event_type='storage.file.created',
+    event_type='myapp.file.created',
     message=message,
     occurred_at=timestamp,
     resource=event_publisher_pb2.EventResource(
@@ -435,8 +457,8 @@ except grpc.RpcError as e:
 **Endpoint**: `POST /api/v1beta/events/batch`
 
 ```bash
-curl -X POST https://your-aggregation-service.example.com/api/v1beta/events/batch \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -X POST https://your-aggregation-service.example.com/api/v1beta/events/batch \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -H "Content-Type: application/json" \
   -d '{
     "events": [
@@ -524,7 +546,7 @@ except grpc.RpcError as e:
 
 ### Best Practices
 
-1. **Use dot notation for event types**: `service.entity.action` (e.g., `storage.file.created`)
+1. **Use dot notation for event types**: `service.entity.action` (e.g., `myapp.file.created`)
 2. **Include accurate timestamps**: Always use UTC
 3. **Use resource IDs consistently**: Path-like, hierarchical format
 4. **Batch when possible**: Use batch publishing for multiple events
@@ -542,11 +564,12 @@ except grpc.RpcError as e:
 
 **Endpoint**: `GET /api/v1beta/events/stream`
 
-**Basic consumption (no filtering):**
+**Basic consumption (one application event type, all resource paths):**
 
 ```bash
-curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream" \
-  -H "Authorization: Bearer YOUR_TOKEN"
+curl -q -N "https://your-consumer-service.example.com/api/v1beta/events/stream" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
+  -G --data-urlencode 'filter_groups=[{"event_type":"myapp.file.created","filters":[]}]'
 ```
 
 **With event type filtering:**
@@ -554,13 +577,13 @@ curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream"
 ```bash
 FILTERS='[
   {
-    "event_type": "storage.file.created",
+    "event_type": "myapp.file.created",
     "filters": []
   }
 ]'
 
-curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -N "https://your-consumer-service.example.com/api/v1beta/events/stream" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -G --data-urlencode "filter_groups=$FILTERS"
 ```
 
@@ -569,7 +592,7 @@ curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream"
 ```bash
 FILTERS='[
   {
-    "event_type": "storage.file.created",
+    "event_type": "myapp.file.created",
     "filters": [
       {
         "filter_type": "starts_with_greedy",
@@ -579,8 +602,8 @@ FILTERS='[
   }
 ]'
 
-curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -N "https://your-consumer-service.example.com/api/v1beta/events/stream" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -G --data-urlencode "filter_groups=$FILTERS"
 ```
 
@@ -589,7 +612,7 @@ curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream"
 ```
 event: message
 id: 12345
-data: {"event_type":"storage.file.created","principal_identity":"user@example.com","occurred_at":"2024-10-16T14:30:00Z","published_at":"2024-10-16T14:30:01Z","message":{"file_name":"doc.pdf"}}
+data: {"event_type":"myapp.file.created","principal_identity":"user@example.com","occurred_at":"2024-10-16T14:30:00Z","published_at":"2024-10-16T14:30:01Z","message":{"file_name":"doc.pdf"}}
 
 event: reconnect_token
 data: {"reconnect_token":"abc123xyz"}
@@ -598,7 +621,7 @@ data: {"reconnect_token":"abc123xyz"}
 **Python SSE Client Example:**
 
 ```python
-import sseclient
+import sseclient  # sseclient-py distribution; Apache-2.0
 import requests
 import json
 
@@ -610,7 +633,7 @@ headers = {
 
 filters = [
     {
-        "event_type": "storage.file.created",
+        "event_type": "myapp.file.created",
         "filters": [
             {
                 "filter_type": "starts_with_greedy",
@@ -622,7 +645,8 @@ filters = [
 
 params = {"filter_groups": json.dumps(filters)}
 
-response = requests.get(url, headers=headers, params=params, stream=True)
+response = requests.get(url, headers=headers, params=params, stream=True, allow_redirects=False, timeout=(10, 60))
+response.raise_for_status()
 client = sseclient.SSEClient(response)
 
 for event in client.events():
@@ -633,14 +657,18 @@ for event in client.events():
     elif event.event == "reconnect_token":
         token_data = json.loads(event.data)
         reconnect_token = token_data['reconnect_token']
-        print(f"Reconnect token: {reconnect_token}")
+        print("Reconnect token received; retain privately for the next request")
 ```
 
-**Reconnecting after disconnection** -- use the `reconnect_token` to resume:
+**Reconnecting after disconnection** -- forward the last received `Last-Event-ID`
+as described in [notification operations](../operations/notifications.md). The
+deprecated `reconnect_token` query parameter below is still accepted while the
+disconnected queue exists. After expiry, create a new stream with saved filters;
+reconnecting cannot recover events lost while the queue was absent:
 
 ```bash
-curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream?reconnect_token=abc123xyz" \
-  -H "Authorization: Bearer YOUR_TOKEN"
+curl -q -N "https://your-consumer-service.example.com/api/v1beta/events/stream?reconnect_token=abc123xyz" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}"
 ```
 
 **Updating filters dynamically** -- reconnect with new `filter_groups` and `previous_filter_groups`:
@@ -649,7 +677,7 @@ curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream?
 # Original filters
 PREV_FILTERS='[
   {
-    "event_type": "storage.file.created",
+    "event_type": "myapp.file.created",
     "filters": [
       {
         "filter_type": "starts_with_greedy",
@@ -662,7 +690,7 @@ PREV_FILTERS='[
 # New filters
 NEW_FILTERS='[
   {
-    "event_type": "storage.file.created",
+    "event_type": "myapp.file.created",
     "filters": [
       {
         "filter_type": "starts_with_greedy",
@@ -671,13 +699,13 @@ NEW_FILTERS='[
     ]
   },
   {
-    "event_type": "storage.file.deleted",
+    "event_type": "myapp.file.deleted",
     "filters": []
   }
 ]'
 
-curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -N "https://your-consumer-service.example.com/api/v1beta/events/stream" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -G --data-urlencode "reconnect_token=abc123xyz" \
   --data-urlencode "filter_groups=$NEW_FILTERS" \
   --data-urlencode "previous_filter_groups=$PREV_FILTERS"
@@ -726,13 +754,13 @@ for response in responses:
 **Endpoint**: `POST /api/v1beta/queues/durable`
 
 ```bash
-curl -X POST https://your-consumer-service.example.com/api/v1beta/queues/durable \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -X POST https://your-consumer-service.example.com/api/v1beta/queues/durable \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -H "Content-Type: application/json" \
   -d '{
     "filter_groups": [
       {
-        "event_type": "storage.file.created",
+        "event_type": "myapp.file.created",
         "filters": [
           {
             "filter_type": "starts_with_greedy",
@@ -758,7 +786,7 @@ curl -X POST https://your-consumer-service.example.com/api/v1beta/queues/durable
 
 ```python
 filter_group = event_consumer_pb2.FilterGroup(
-    event_type='storage.file.created'
+    event_type='myapp.file.created'
 )
 resource_filter = event_consumer_pb2.ResourceFilter(
     filter_type=event_consumer_pb2.ResourceFilter.FILTER_TYPE_STARTS_WITH_GREEDY,
@@ -784,14 +812,14 @@ print(f"Created durable queue: {queue_id}")
 **Endpoint**: `GET /api/v1beta/events/stream-durable`
 
 ```bash
-curl -N GET "https://your-consumer-service.example.com/api/v1beta/events/stream-durable?queue_id=durable-queue-abc123xyz" \
-  -H "Authorization: Bearer YOUR_TOKEN"
+curl -q -N "https://your-consumer-service.example.com/api/v1beta/events/stream-durable?queue_id=durable-queue-abc123xyz" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}"
 ```
 
 **Python REST Example:**
 
 ```python
-import sseclient
+import sseclient  # sseclient-py distribution; Apache-2.0
 import requests
 import json
 
@@ -802,7 +830,8 @@ headers = {
 }
 params = {"queue_id": queue_id}
 
-response = requests.get(url, headers=headers, params=params, stream=True)
+response = requests.get(url, headers=headers, params=params, stream=True, allow_redirects=False, timeout=(10, 60))
+response.raise_for_status()
 client = sseclient.SSEClient(response)
 
 for event in client.events():
@@ -834,7 +863,12 @@ except grpc.RpcError as e:
         print("Token expired, reconnecting...")
 ```
 
-**Reconnecting**: Just use the same `queue_id` -- no reconnect token needed. Events are preserved.
+**Reconnecting**: Use the saved `queue_id` while the queue exists to receive its
+retained events. If the queue is confirmed missing, the published beta.2 contract
+creates a replacement from the saved filters and returns a **new ID** to persist.
+Same-ID recreation requires the selected service's matching named-queue contract;
+follow [profile-specific recovery](../apis/notifications-api.md#consuming--durable-queue-rest-sse).
+Expiry discards remaining messages; neither procedure restores them.
 
 #### Step 3: Delete Durable Queue
 
@@ -843,8 +877,8 @@ except grpc.RpcError as e:
 **Endpoint**: `DELETE /api/v1beta/queues/durable`
 
 ```bash
-curl -X DELETE "https://your-consumer-service.example.com/api/v1beta/queues/durable?queue_id=durable-queue-abc123xyz" \
-  -H "Authorization: Bearer YOUR_TOKEN"
+curl -q -X DELETE "https://your-consumer-service.example.com/api/v1beta/queues/durable?queue_id=durable-queue-abc123xyz" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}"
 ```
 
 **Response:**
@@ -876,24 +910,24 @@ print("Queue deleted successfully")
 **Endpoint**: `PATCH /api/v1beta/queues/durable`
 
 ```bash
-curl -X PATCH "https://your-consumer-service.example.com/api/v1beta/queues/durable" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+curl -q -X PATCH "https://your-consumer-service.example.com/api/v1beta/queues/durable" \
+  --header "@${API_HEADERS_FILE:?Path to protected Authorization header file}" \
   -H "Content-Type: application/json" \
   -d '{
     "queue_id": "durable-queue-abc123xyz",
     "current_filter_groups": [
       {
-        "event_type": "storage.file.created",
+        "event_type": "myapp.file.created",
         "filters": []
       }
     ],
     "new_filter_groups": [
       {
-        "event_type": "storage.file.created",
+        "event_type": "myapp.file.created",
         "filters": []
       },
       {
-        "event_type": "storage.file.deleted",
+        "event_type": "myapp.file.deleted",
         "filters": []
       }
     ]
@@ -967,7 +1001,7 @@ Matches resources at any depth under the prefix:
 
 ```json
 {
-    "event_type": "storage.file.created",
+    "event_type": "myapp.file.created",
     "filters": [
         {
             "filter_type": "starts_with_greedy",
@@ -986,13 +1020,13 @@ Matches resources at any depth under the prefix:
 ```json
 [
     {
-        "event_type": "storage.file.created",
+        "event_type": "myapp.file.created",
         "filters": [
             {"filter_type": "starts_with_greedy", "resource_id": "/uploads/"}
         ]
     },
     {
-        "event_type": "storage.file.deleted",
+        "event_type": "myapp.file.deleted",
         "filters": [
             {"filter_type": "starts_with_greedy", "resource_id": "/uploads/"}
         ]
@@ -1120,8 +1154,23 @@ service EventConsumerService {
   rpc ConsumeNonDurableEvents(stream ConsumeNonDurableEventsRequest)
       returns (stream ConsumeNonDurableEventsResponse);
 
+  // Deprecated (1.10.0): no client acks. Kept for backwards compatibility;
+  // prefer ConsumeDurableEventsWithAcks for new integrations.
   rpc ConsumeDurableEvents(ConsumeDurableEventsRequest)
       returns (stream ConsumeDurableEventsResponse);
+
+  // New (1.10.0): bidirectional stream — server sends events with a delivery_tag,
+  // client streams acks back on the same stream. Unacked messages are redelivered
+  // on reconnect (at-least-once). Default consumer prefetch is 20.
+  rpc ConsumeDurableEventsWithAcks(stream ConsumeDurableEventsWithAcksRequest)
+      returns (stream ConsumeDurableEventsWithAcksResponse);
+
+  // New (1.10.0): operator inspect-and-replay of dead-lettered events (bidirectional
+  // stream). Server streams DeadLetteredEvent (original event, reason DELIVERY_LIMIT /
+  // EXPIRED / MAXLEN, origin queue, delivery count, delivery_tag); client streams back
+  // REPLAY / DISCARD / LEAVE. Requires the `inspect-and-replay-all-dlq` permission.
+  rpc ManageDeadLetteredEvents(stream ManageDeadLetteredEventsRequest)
+      returns (stream ManageDeadLetteredEventsResponse);
 
   rpc CreateDurableQueue(CreateDurableQueueRequest)
       returns (CreateDurableQueueResponse);
@@ -1282,7 +1331,7 @@ The Event Aggregation Service checks:
 permit(
   principal == Principal::"user@example.com",
   action == Action::"event-aggregation-service:publish-event",
-  resource == EventType::"storage.file.created"
+  resource == EventType::"myapp.file.created"
 );
 ```
 
@@ -1290,7 +1339,7 @@ permit(
 
 | Variable | Description |
 |----------|-------------|
-| `OMNI_EVENTS_PERMISSIONS_ENDPOINT` | URL of the permissions service. If not set, permissions checks are **disabled** |
+| `OMNI_EVENTS_PERMISSIONS_ENDPOINT` | Permission Service endpoint; setting it alone does not enable the permission gate |
 | `OMNI_EVENTS_PERMISSIONS_TTL_SECONDS` | Cache TTL for permissions checks (default: 600) |
 
 ### Durable Queue Permissions
@@ -1300,6 +1349,7 @@ permit(
 | `create-durable-queues` | Permission to create durable queues (service-level) |
 | `consume-durable-queues` | Permission to consume from durable queues (service-level) |
 | `delete-durable-queues` | Permission to delete durable queues (service-level) |
+| `inspect-and-replay-all-dlq` | Permission to browse and replay/discard/leave dead-lettered events via `ManageDeadLetteredEvents` (operator, service-level; 1.10.0+) |
 
 **Policy Example:**
 
@@ -1323,8 +1373,8 @@ permit(
 ### Storage Event Permissions
 
 **Durable queues** use simple action-based permissions for storage events:
-- `storage.file.created` --> Action: `consume-all-storage-create-events`
-- `storage.file.deleted` --> Action: `consume-all-storage-delete-events`
+- `omni.storage.created` / `omni.storage.dir_created` --> Action: `consume-all-storage-create-events`
+- `omni.storage.deleted` / `omni.storage.dir_deleted` --> Action: `consume-all-storage-delete-events`
 
 **Policy Example:**
 
@@ -1338,6 +1388,8 @@ permit(
 **Non-durable queues** use Storage API "docs" permissions -- the Event Consumer Service queries the Storage API to check if the user has access to the files/directories in the events. No special policies needed; users leverage their existing storage permissions.
 
 ### Fine-Grained Permissions for Custom Event Types
+
+**Authorization is not enabled by mapping a few types.** The [Omniverse Storage APIs Developer Guide authentication and permission configuration](https://docs.omniverse.nvidia.com/ovstorage/ovstorage-guide/latest/dev-journey/full-deployment/notifications-services.html) requires a non-disabled principal source and the applicable permission gates; an endpoint URL alone is insufficient. The [Notifications API permission reference](https://docs.omniverse.nvidia.com/ovstorage/notification-api/1.0.0-beta.2/permissions.html) states that unconfigured event types are allowed without a permission check. Enumerate every sensitive custom event type, configure its policy mapping, and verify denied-principal and unmapped-type controls before admitting untrusted consumers. If the tested deployment permits unmapped sensitive events, restrict publication/subscription at an independently verified boundary; do not claim a default-deny switch that is not documented. Also verify [issuer enforcement](../operations/notifications.md#verify-issuer-enforcement).
 
 For non-storage event types, configure per-event-type permissions via a YAML file.
 
@@ -1398,9 +1450,9 @@ permit(
 | Create queue | Durable | N/A | `create-durable-queues` |
 | Delete queue | Durable | N/A | `delete-durable-queues` |
 | Consume from queue | Durable | N/A | `consume-durable-queues` |
-| Storage create event | Durable | storage.* | `consume-all-storage-create-events` |
-| Storage delete event | Durable | storage.* | `consume-all-storage-delete-events` |
-| Storage event | Non-durable | storage.* | Storage API "docs" permissions |
+| Storage create event | Durable | `omni.storage.*` | `consume-all-storage-create-events` |
+| Storage delete event | Durable | `omni.storage.*` | `consume-all-storage-delete-events` |
+| Storage event | Non-durable | `omni.storage.*` | Storage API "docs" permissions |
 | Configured event | Either | Any | Configured action + EventResourceId |
 | Unconfigured event | Either | Any | No check (allowed) |
 | Publishing | N/A | Any | `publish-event` with EventType |
@@ -1418,7 +1470,8 @@ The following event types are treated as storage events and receive special perm
 | `omni.storage.dir_created` | Directory created |
 | `omni.storage.dir_deleted` | Directory deleted |
 
-**Note**: The actual event type strings may vary based on your storage service configuration.
+These are the built-in event types for this release. Custom publishers may define
+other names, but must define their own payload, filtering and permission contract.
 
 ### Storage Event Permission Behavior
 

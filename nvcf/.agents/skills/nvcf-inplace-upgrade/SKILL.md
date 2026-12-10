@@ -60,9 +60,14 @@ INCLUDE_GROUPS=nvcf-self-managed-stack,nvcf-compute-plane-stack,nvcf-observabili
 ```
 
 Do not use this skill to upgrade AKS/EKS, node pools, VPC/VNet, GPU Operator,
-LLS, GXCache, UCC, OVDC, storage APIs, user functions, or cloud storage. If the
+LLS, UCC, OVDC, storage APIs, user functions, or cloud storage. If the
 user asks for the full streaming stack, route to the higher-level orchestration
 skill and let it call this skill only for the NVCF phase.
+
+When the target release removes GxCache but it is still installed, surface the
+retirement in the impact report and route service/webhook removal to the
+streaming upgrade orchestrator. This skill owns only the authorized NVCA
+consumer-disable change described below, including when versions are unchanged.
 
 ## Source Docs
 
@@ -676,6 +681,20 @@ modified downstream combination has been qualified. Validate those separately.
 For multi-cluster deployments, repeat the compute-plane render, diff, apply,
 and validation for each registered compute cluster. Do not assume the ambient
 kube context is the target; pass the explicit kubeconfig or context each time.
+
+### NVCA Configuration For Authorized GXCache Retirement
+
+When the streaming upgrade orchestrator is retiring GXCache in favor of OVDC,
+include the NVCA consumer change in this skill's compute-plane phase. Inspect
+the selected chart's `enableGXCache` default and the live operator arguments;
+an NVCA version upgrade does not itself disable GXCache. Carry the explicit
+supported value `enableGXCache: false` in the existing registration/site values
+passed to the target chart. Preserve registration IDs and unrelated settings.
+Render and diff this override before applying it, then verify the operator no
+longer passes `--enable-gxcache`, the generated agent configuration no longer
+enables `GXCache`, and the backend is healthy. Delegate GXCache Helm uninstall,
+OVDC/client validation, and retained-PVC checks to the parent orchestrator.
+Do not uninstall GXCache from this NVCF-only skill.
 
 ## Validation
 

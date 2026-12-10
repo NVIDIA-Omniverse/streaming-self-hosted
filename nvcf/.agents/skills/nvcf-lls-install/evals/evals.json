@@ -92,7 +92,7 @@
   },
   {
     "id": "LLS8-tls-turn-certificate-hook",
-    "question": "Configure TLS TURN using gdn-streaming 3.0.0. Can we reuse turn:4.0.2 for certSetup.image and just test TCP port 3478?",
+    "question": "Configure TLS TURN using gdn-streaming 3.0.0. Can we reuse turn:4.0.3 for certSetup.image and just test TCP port 3478?",
     "expected_skill": "nvcf-lls-install",
     "ground_truth": "The TURN image lacks /bin/sh, so use the pinned OpenBao image for the certificate hook, supply the private PEM bundle through a protected values file, and expose TLS port 5349 to NodePort 30886. Verify trusted TLS plus TURN media separately.",
     "expected_behavior": [

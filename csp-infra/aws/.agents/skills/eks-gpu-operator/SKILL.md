@@ -5,6 +5,8 @@ version: "1.0.0"
 author: NVIDIA Omniverse Streaming
 tags: ["aws", "eks", "gpu-operator", "helm"]
 tools: ["Shell", "Read", "Write"]
+metadata:
+  author: "NVIDIA Omniverse Streaming"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->

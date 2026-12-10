@@ -46,6 +46,14 @@ global:
     registry: nvcr.io
     repository: nvidia/nvcf
 
+  # nvcf-openbao-migrations image tag shared by OpenBao, LLS HMAC rotation and
+  # the NVCF UI. Set openbao.migrations.image.tag,
+  # addons.lls.hmacRotation.image.tag or addons.nvcfUi.openbaoMigrations.image.tag
+  # to pin one component.
+  openbaoMigrations:
+    image:
+      tag: "0.23.4"
+
   # =============================================================================
   # Worker Sidecar Registry Configuration
   # =============================================================================
@@ -75,9 +83,20 @@ global:
     nvctServiceURL: ""
     # NVCT task worker env: NVCT_FQDN_GRPC
     nvctGrpcServiceURL: ""
-    # Invocation service worker stream address.
+    # Invocation service worker stream address. Empty advertises each pod's
+    # own address. Every replica advertises a set value, so invocation-service
+    # stays at one replica under HA when it is set.
     invocationServiceURL: ""
-    # gRPC proxy worker CONNECT endpoint advertised by the proxy.
+    # Proxy that workers dial for invocation callbacks
+    # (WORKER_STREAM_PROPERTIES__PROXY_ADDRESS). Used only when
+    # workerCallbackProxy.enabled is true; empty uses
+    # https://invocation.<workerDomain>:10084. Set it when workers reach Envoy
+    # through another https name under *.<workerDomain>.
+    invocationProxyURL: ""
+    # gRPC proxy worker CONNECT endpoint advertised by the proxy. Empty
+    # advertises each pod's IP. Every replica advertises a set value, so
+    # grpc-proxy stays at one replica under HA when it is set, unless
+    # grpcproxy.http3 is enabled, which puts each pod's IP in front of it.
     grpcProxyWorkerConnectURL: ""
     # Pylon discovery endpoint. Empty uses
     # llm-request-router-backend-router.nvcf.svc.cluster.local:50071 when backend
@@ -158,8 +177,6 @@ observability:
 
 # Defaults consumed only for the control and all observability profiles.
 functionAutoscaler:
-  image:
-    tag: "1.21.10"
   # Additional application settings. Environment variables use `__` between
   # nested keys, for example SCALING__LOOKBACK_SECONDS.
   env: {}
@@ -182,8 +199,7 @@ functionAutoscaler:
 # the LLM addon is enabled, the stack defaults the Pylon image from
 # global.sidecars (or global.image) at the selected request-router image version.
 api:
-  image:
-    tag: "1.18.2"
+  podAnnotations: {}
   env: {}
   # In-cluster ESS base URL for the API's own ESS calls. Empty defaults to
   # global.workerEndpoints.essServiceURL. In split-plane deployments that value
@@ -193,28 +209,29 @@ api:
   # (NVCF_ESS_WORKER_BASE_URL) stays on essServiceURL.
   essBaseURL: ""
   remoteConfig:
+    # Worker image tags the API advertises. The API chart defaults to older
+    # worker releases, so the stack selects the ones of this release.
+    workerImageTags:
+      llmCredentials: "1.2.3"
     configData:
       nvcf:
         sidecars:
-          init-container: ${nvcf.sidecars.hostname}/${nvcf.sidecars.repository}/nvcf-worker-init-oss:1.2.4
-          utils-container-image:
-            go: ${nvcf.sidecars.hostname}/${nvcf.sidecars.repository}/nvcf-worker-utils-oss:1.2.6
-          ess-agent-container: ${nvcf.sidecars.hostname}/${nvcf.sidecars.repository}/ess-agent:1.4.4
-          llm-credential-manager-image: ${nvcf.sidecars.hostname}/${nvcf.sidecars.repository}/nvcf-worker-llm-credentials-oss:1.1.5
+          ess-agent-container: ${nvcf.sidecars.hostname}/${nvcf.sidecars.repository}/ess-agent:1.4.5
+          # The API chart defaults to 2.118.2, which predates the patched CA bundle.
+          niclls-container: ${nvcf.sidecars.hostname}/${nvcf.sidecars.repository}/nvcf_worker_niclls:2.118.5
 
 # NVCT API in-cluster ESS base URL, mirroring api.essBaseURL. Empty defaults to
 # global.workerEndpoints.essServiceURL; NVCT_ESS_WORKER_BASE_URL stays on it.
+# Remote config is passed to the NVCT API chart and overrides its packaged
+# application profile, mirroring api.remoteConfig.
 nvctApi:
-  image:
-    tag: "1.66.2"
+  podAnnotations: {}
   essBaseURL: ""
   remoteConfig:
     configData:
       nvct:
         sidecars:
-          init-container: ${nvct.sidecars.hostname}/${nvct.sidecars.repository}/nvcf-worker-init-oss:1.2.4
-          utils-container: ${nvct.sidecars.hostname}/${nvct.sidecars.repository}/nvcf-worker-task-oss:1.1.6
-          ess-agent-container: ${nvct.sidecars.hostname}/${nvct.sidecars.repository}/ess-agent:1.4.4
+          ess-agent-container: ${nvct.sidecars.hostname}/${nvct.sidecars.repository}/ess-agent:1.4.5
 
 # Image overrides for the API account-bootstrap job. alpine-k8s is not
 # republished under the public nvidia/nvcf catalog. The API chart defaults to
@@ -226,6 +243,13 @@ nvctApi:
 #       registry: <your-registry>
 #       repository: <your-repository>/alpine-k8s
 #       tag: "1.37.0"
+#
+# The account-bootstrap hook Job runs on install and upgrade and creates the
+# NVCF account if it does not exist. When the account is provisioned another
+# way, set api.accountBootstrap.enabled: false. Unset, the API chart default
+# (true) applies:
+#   accountBootstrap:
+#     enabled: false
 
 # The bundled upgrade receipt uses its chart's public upstream helper image.
 # Global NVCF image settings do not select this third-party image. To use a
@@ -244,17 +268,13 @@ accounts:
     maxRegistryCreds: 10
 
 # These static global values are processed in the values template
-natsAuthCalloutService:
-  image:
-    tag: "0.8.6"
-
 nats:
   enabled: true
   container:
     image:
       registry: docker.io
       repository: synadia/nats-server
-      tag: "2.14.6-alpine3.22"
+      tag: "2.14.9-alpine3.22"
     merge:
       securityContext:
         runAsNonRoot: true
@@ -280,6 +300,23 @@ nats:
           runAsUser: 1000
           runAsGroup: 1000
           fsGroup: 1000
+  podAnnotations: {}
+  # How workers authenticate to NATS.
+  #   nkey: the NVCF API gives every worker the control plane's shared NATS
+  #     NKey as NKEY_SEED. The default.
+  #   token: each worker authenticates with its own worker token, into APP. The
+  #     NATS auth callout passes it to the NVCF API, which returns that function
+  #     version's permissions, and the API stops sending NKEY_SEED. Needs an NVCF
+  #     API and worker-utils that support NVCF_NATS_ACCOUNT. Use it when workers
+  #     run outside the control-plane cluster.
+  # Switching an existing install: see "Worker NATS Authentication" in
+  # docs/self-managed/control-plane-operations.md.
+  workerAuth: nkey
+  authCallout:
+    workerTokenAuth:
+      # token mode: the NVCF API endpoint the NATS auth callout sends worker
+      # tokens to. Changing it restarts the auth callout.
+      webhookUrl: http://api.nvcf.svc.cluster.local:8080/v2/nvcf/webhook/nats-auth
   # The control plane places request-queue streams by its logical NCP region.
   # Keep both tags so NATS can host shared and region-scoped streams.
   config:
@@ -310,6 +347,21 @@ nats:
     #   tls:
     #     enabled: true
     #     secretName: nats-server-tls   # cert-manager-issued; SAN = external NATS hostname
+  # CPU and memory for each NATS server container. The chart sets none, so the
+  # servers run as BestEffort and nats-server sizes its Go runtime to every
+  # core on the node. Set a CPU limit so the runtime sizes itself to it, and
+  # set requests so NATS keeps its CPU share when the node is full. Size both
+  # from your own load test. No memory limit is shown because the
+  # request-queue streams are memory-backed and a memory limit can end the
+  # server under a backlog.
+  # container:
+  #   merge:
+  #     resources:
+  #       requests:
+  #         cpu: <cores>
+  #         memory: <memory>
+  #       limits:
+  #         cpu: <cores>
   # Image overrides for the NATS config reloader. The reloader is not
   # republished under the public nvidia/nvcf catalog, so it defaults to its
   # upstream source, docker.io/natsio/nats-server-config-reloader:0.24.0.
@@ -320,6 +372,13 @@ nats:
   #     registry: <your-registry>
   #     repository: <your-repository>/nats-server-config-reloader
   #     tag: "0.24.0"
+  # NATS box also defaults to its public upstream image, independently of
+  # global.image. Set registry and repository together for a private mirror.
+  # natsBox:
+  #   container:
+  #     image:
+  #       registry: <your-registry>
+  #       repository: <your-repository>/nats-box
   # PDB: the upstream NATS chart enables a disruption budget by default.
   # Override here to disable it or adjust the minAvailable threshold.
   podDisruptionBudget:
@@ -343,9 +402,6 @@ cassandra:
   # Do not use small for default cloud installs. Cassandra can OOM during
   # first boot and leave migrations in a failed or dirty state.
   resourcesPreset: "xlarge"
-  migrations:
-    image:
-      tag: 0.17.7
   # Image overrides for the Cassandra server and dynamicSeedDiscovery containers.
   # The default image name is `cassandra` under global.image.repository.
   # Override here when pulling from a registry that uses a different path or tag.
@@ -367,7 +423,8 @@ cassandra:
 certManager:
   # cert-manager controller required to reconcile Certificate resources for
   # the self-managed PKI stack. Enabling addons.llm.pki with the managed
-  # issuer creates ClusterIssuer/nvcf-openbao-pki, which is cluster-scoped
+  # issuer, or workerCallbackProxy, provisions the OpenBao service PKI and
+  # creates ClusterIssuer/nvcf-openbao-pki, which is cluster-scoped
   # and has no namespace. The nvcf-pki Helm release that creates it and the
   # cert-manager ServiceAccount it authenticates as both live in the
   # cert-manager namespace. The bundled helm-nvcf-cert-manager chart ships
@@ -384,15 +441,17 @@ certManager:
 
 openbao:
   enabled: true
+  # Versioned JWT plugin images (2.6.3-nv-1.3.9) need the versioned lifecycle.
+  # An installation that ran an earlier OpenBao image must first complete the
+  # staged upgrade: set mode: bridge, rotate every member, then use versioned.
+  jwtPluginLifecycle:
+    mode: versioned
   migrations:
-    # Empty uses the image's client. Select "1.36" for Kubernetes 1.35.
-    # LLS, LLM PKI and UI hooks inherit this unless individually overridden.
-    kubectlMinor: ""
-    image:
-      tag: "0.19.10"
     issuerDiscovery:
       enabled: false
   injector:
+    agentImage:
+      tag: 2.6.3-nv-1.3.9
     # Production default: 2 replicas with hard anti-affinity for HA.
     # Override to 1 in single-node / minimal test pools to avoid Pending pods.
     replicas: 2
@@ -419,6 +478,10 @@ openbao:
     podDisruptionBudget:
       minAvailable: 1
   server:
+    # The server and the injected agent run the same image.
+    image:
+      tag: 2.6.3-nv-1.3.9
+    annotations: {}
     ha:
       # PDB for the HA Raft StatefulSet. The upstream chart enables this by
       # default with maxUnavailable derived from replica count.
@@ -431,19 +494,15 @@ addons:
   # When enabled, configures OpenBao secrets for TURN service and deploys HMAC rotation CronJob
   lls:
     enabled: false
-    hmacRotation:
-      image:
-        tag: "0.19.10"
 
   # LLM addon: gateway + request router (stargate) for LLM function invocation
   llm:
     enabled: false
-    gateway:
-      image:
-        tag: "0.14.11"
     requestRouter:
+      # Keep router and Pylon on the same release. This tag also selects the
+      # Pylon sidecar advertised by the API.
       image:
-        tag: "0.18.3"
+        tag: "0.29.3"
       # replicaCount defaults to the request-router chart value. Set it here
       # only when the stack needs a different topology.
       # replicaCount: 3
@@ -553,17 +612,14 @@ addons:
       # manage a custom ClusterIssuer. Leave it false for an external issuer.
       # clusterIssuer:
       #   enabled: true
-      # namespace: vault-system
       # mountPath: /etc/stargate/tls
       # certPath: /etc/stargate/tls/tls.crt
       # keyPath: /etc/stargate/tls/tls.key
-      # Image defaults to ${global.image.registry}/${global.image.repository}/nvcf-openbao-migrations.
-      # tag falls back to openbao.migrations.image.tag and then the compatible
-      # stack default if neither location is set.
-      # image:
-      #   registry: ""
-      #   repository: ""
-      #   tag: ""
+
+  # Event Ledger addon: records deployment stage events from NVCA and SIS.
+  # When enabled, deploys the event-ledger service backed by Cassandra.
+  eventLedger:
+    enabled: true
 
   # Vanity Gateway addon for optional vanity and OpenAI-compatible invocation routes.
   # Disabled by default; enabling this deploys the vanity-gateway service and its
@@ -572,7 +628,9 @@ addons:
     enabled: false
     replicaCount: 2
     image:
-      tag: "1.35.3"
+      # Optional image tag override. The default is the vanity gateway release
+      # of this stack; empty would fall back to the chart appVersion.
+      tag: "1.42.2"
       pullPolicy: IfNotPresent
     config:
       mappingPath: /etc/vanity-gateway/config/config.yaml
@@ -611,8 +669,8 @@ addons:
   nvcfUi:
     enabled: false
     openbaoMigrations:
-      image:
-        tag: "0.19.10"
+      # Select "1.36" for Kubernetes 1.35; empty uses the image default.
+      kubectlMinor: ""
 
 stateMetrics:
   enabled: true
@@ -621,8 +679,6 @@ stateMetrics:
     enabled: false
 
 rateLimiter:
-  image:
-    tag: "1.17.5"
   enabled: true
   replicaCount: 1
   # PDB: enable when replicaCount > 1.
@@ -636,16 +692,16 @@ rateLimiter:
 icms:
   enabled: true
 
+# The SIS chart defaults to an older ICMS image; the stack selects this release.
 sis:
   image:
-    tag: "0.7.7"
+    tag: "0.8.6"
 
 # PDB knobs for control-plane services. Disabled by default.
 # Set enabled: true for any service running more than one replica.
 
 apikeys:
-  image:
-    tag: "1.9.4"
+  podAnnotations: {}
   # Operator-set api-keys service env, deep-merged over the chart defaults
   # (AWS_REGION / SPRING_PROFILES_ACTIVE). Set NVCF_NCA_ID to the NCA the
   # api-keys service authorizes keys against. Leave unset to keep the chart
@@ -658,19 +714,13 @@ apikeys:
     maxUnavailable: 1
 
 ess:
-  image:
-    tag: "0.5.7"
+  podAnnotations: {}
   podDisruptionBudget:
     enabled: false
     maxUnavailable: 1
 
-notary:
-  image:
-    tag: "1.14.8"
-
 invocation:
-  image:
-    tag: "0.12.3"
+  podAnnotations: {}
   env:
     # Keep request subjects aligned with the API and worker consumers.
     NATS_PROPERTIES__REGION: ncp
@@ -679,6 +729,26 @@ invocation:
     maxUnavailable: 1
 
 adminIssuerProxy:
+  # Mints admin JWTs for `nvcf-cli init` without authenticating the caller.
+  # Defaults to true so existing installs are unchanged.
+  #
+  # false drops the release, its Gateway route, its NVCF UI health entry, and
+  # the OpenBao role that lets it sign admin-scoped tokens. `nvcf-cli init` and
+  # `nvcf-cli refresh` both call POST /v1/admin/keys, so both stop working
+  # against this stack; obtain the admin token from your own identity provider
+  # and set NVCF_TOKEN instead.
+  #
+  # On a stack where it is already installed this uninstalls nothing: the
+  # release and the OpenBao role both already exist and stay. Until the role is
+  # removed, any pod running as the admin-issuer-proxy service account in the
+  # api-keys namespace can still sign those tokens. For the removal steps see
+  # "Disabling Admin Issuer Proxy" in docs/self-managed/control-plane-operations.md.
+  enabled: true
+  # The api-keys.<domain>/v1/admin/keys route; false keeps it in-cluster only.
+  # Only meaningful with enabled: true -- disabling the release removes the
+  # route with it.
+  gateway:
+    enabled: true
   podDisruptionBudget:
     enabled: false
     maxUnavailable: 1
@@ -689,8 +759,6 @@ functionautoscaler:
     maxUnavailable: 1
 
 reval:
-  image:
-    tag: "0.20.3"
   podDisruptionBudget:
     enabled: false
     maxUnavailable: 1
@@ -744,6 +812,10 @@ ingress:
         routeAnnotations: {}
       invocation:
         routeAnnotations: {}
+      # The LLM routes, llm.<domain> (llmApiGateway) and llm.invocation.<domain>
+      # (llmInvocation), follow addons.llm.enabled. Set enabled: false on either
+      # to keep it off while the add-on is on, for example when callers reach
+      # the gateway in-cluster.
       llmInvocation:
         routeAnnotations: {}
       vanityGateway:
@@ -801,9 +873,9 @@ ingress:
         # listenerName defaults to llm-quic in the gateway-routes chart.
 
 grpcproxy:
-  image:
-    tag: "1.33.7"
-  # PDB: disabled by default. Enable when running multiple grpc-proxy replicas.
+  podAnnotations: {}
+  # PDB: disabled by default. highAvailability.mode replaces it with the HA PDB
+  # when it scales grpc-proxy.
   podDisruptionBudget:
     enabled: false
     maxUnavailable: 1
@@ -818,3 +890,97 @@ grpcproxy:
   # an external compute-worker endpoint.
   natsServiceURL: ""
   workerConnectBaseURL: ""
+
+# Worker callback proxy (Envoy), for workers in another cluster that cannot
+# reach control-plane pod IPs. Envoy routes each callback to the grpc-proxy or
+# invocation-service pod that holds the request. Single-cluster installs do
+# not need it: workers call the pod directly, and highAvailability scales both
+# services either way.
+#
+# With it enabled, grpc-proxy serves HTTP/3 callbacks and advertises
+# https://<dashed-pod-ip>.<workerDomain>, and invocation-service sends worker
+# streams through the proxy. The OpenBao service PKI issues the Envoy and
+# grpc-proxy certificates through addons.llm.pki's issuer
+# (ClusterIssuer/nvcf-openbao-pki by default), without the LLM add-on.
+# Requires openbao.enabled and cert-manager. Not supported with split-plane
+# worker URLs (global.workerEndpoints.invocationServiceURL,
+# global.workerEndpoints.grpcProxyWorkerConnectURL, or
+# grpcproxy.workerConnectBaseURL).
+#
+# Before enabling:
+#   - Resolve *.<workerDomain> to the worker-callback-proxy Service from the
+#     compute plane, for example with a wildcard DNS record or, on k3s and
+#     AKS, a CoreDNS rewrite in kube-system/coredns-custom:
+#       rewrite stop {
+#         name regex (.+)\.<workerDomain with dots escaped>\.$ worker-callback-proxy.nvcf.svc.cluster.local.
+#         answer auto
+#       }
+#   - Give workers the CA that issued Envoy's frontend certificate through
+#     global.nvcaOperator.agent.workerCallbackCaPem in the compute-plane stack.
+#     Workers need no stack CA when Envoy's frontend certificate comes from a
+#     public CA (tls.frontend below).
+# Workers' TLS always ends at Envoy. Envoy then opens its own TLS session to
+# the invocation-service pod and checks it against the stack CA, unless
+# invocation.upstreamTls.enabled is false.
+# See docs/self-managed/worker-callback-proxy.md.
+workerCallbackProxy:
+  enabled: false
+  # REQUIRED when enabled. Workers call back on <dashed-pod-ip>.<workerDomain>,
+  # for example grpc-worker.example.com. The stack adds it to the OpenBao
+  # signing role's allowed domains when addons.llm.pki.allowedDomains does not
+  # already cover it.
+  workerDomain: ""
+  # Set only for source-tree validation. Empty uses the released OCI chart.
+  chartPath: ""
+  # Envoy's frontend certificate, the one workers verify for *.<workerDomain>.
+  # It is independent of the grpc-proxy and invocation-service pod
+  # certificates, which the stack CA always issues. Default: issued by the
+  # stack's OpenBao issuer. Set one of these to use a public CA instead:
+  # tls:
+  #   frontend:
+  #     existingSecret: <kubernetes.io/tls Secret for *.<workerDomain>>
+  #     certificate:
+  #       issuerRef: { kind: ClusterIssuer, name: <issuer> }
+  # How Envoy reaches the invocation-service pod. The worker's own TLS session
+  # ends at Envoy either way.
+  invocation:
+    upstreamTls:
+      # true: Envoy opens a separate TLS session to the pod on 8443 and checks
+      # the pod certificate against the stack CA. false: Envoy sends plain HTTP
+      # to the pod on 8080, only for a trusted network between them.
+      enabled: true
+    connect:
+      # CONNECT is a raw TCP tunnel to the pod that Envoy cannot read or
+      # restrict, and the worker runs its own TLS through it. The stack gives
+      # workers only http:// targets, which they send as forward-proxy
+      # requests, so it is off. Set true only for workers older than
+      # worker-utils 1.3.2. Forward-proxy requests reach only the worker
+      # callback path.
+      enabled: false
+  # replicaCount defaults to the chart value (2).
+  # replicaCount: 2
+  # Workers in another cluster reach Envoy through this Service, so expose it,
+  # for example as a LoadBalancer, and point *.<workerDomain> and
+  # global.workerEndpoints.invocationProxyURL at its address. Passed to the
+  # chart as is.
+  # service:
+  #   type: LoadBalancer
+  # The chart defaults to the upstream image, docker.io/envoyproxy/envoy.
+  # Set registry and repository together to use a mirror:
+  # image:
+  #   registry: <your-registry>
+  #   repository: <your-repository>/envoy
+  #   tag: v1.40.1
+
+# Control-plane high availability.
+# global.yaml.gotmpl maps mode onto chart values (replicaCount, affinity, zone
+# spread, PDB, update strategy).
+#   none      keep chart/env defaults (single-node, local, CI).
+#   preferred HA sizing; soft placement (schedules even if capacity is short).
+#   enforced  HA sizing; hard placement (Pending rather than co-locating).
+# preferred/enforced need >= 3 nodes (>= 3 zones for zone spread).
+# Optional overrides: global.affinity / global.topologySpreadConstraints.
+# Default preferred (real multi-node); set none for single-node / local / CI.
+# JetStream stream replicas follow the NATS server count (capped at 3).
+highAvailability:
+  mode: preferred

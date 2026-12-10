@@ -17,7 +17,7 @@ tools: [Shell, Read, Edit, Grep, Glob]
 metadata:
   internal: false
   author: "nvcf-core-eng <nvcf-core-eng@exchange.nvidia.com>"
-  version: "1.0"
+  version: "1.0.0"
   tags: [nvcf, self-managed, helmfile, self-hosted, control-plane, compute-plane, cli-profile, installation, deployment, pull-secrets]
   languages: [bash, yaml]
   frameworks: [helmfile, helm, kubectl]
@@ -97,27 +97,6 @@ release inline values: blocks   (highest precedence)
 Critical: `global.yaml.gotmpl` only passes through specific keys to each chart (image registries, node selectors, storage, replica counts). Setting an arbitrary chart value in the environment file will be silently ignored if `global.yaml.gotmpl` does not propagate it.
 
 To override arbitrary chart values, use a helmfile release `values:` block. See [Overriding Helm Chart Values](#overriding-helm-chart-values).
-
-## Manifest-pinned NICLLS worker image
-
-Before rendering or applying the API release, ensure its **chart values** set
-`api.remoteConfig.configData.nvcf.sidecars.niclls-container` to
-`<global.image.registry>/<global.image.repository>/nvcf_worker_niclls:<manifest pin>`.
-Read the pin from `image-manifest/manifest.yaml` at
-`nvcf-self-managed-stack.nvcf_worker_niclls`; stop if the pin or destination is
-missing. Do not hardcode a tag or rely on the API chart's older sidecar default.
-The bundled `global.yaml.gotmpl` generates this override. For an externally
-extracted bundle, add the equivalent to the API release's actual values inputs;
-an arbitrary environment key is not automatically passed through.
-
-Before applying, inspect the rendered API remote-config ConfigMap's
-`data["nvcf-api.yaml"]` and confirm `nvcf.sidecars.niclls-container` matches the
-selected manifest and registry. Remote config must be enabled for this path.
-An explicitly requested release-values override can take precedence; validate
-against that reviewed reference instead. Mirroring the image alone does not
-change the API configuration. After an authorized deployment, verify a newly
-created streaming worker uses the selected image; existing workers are not
-proof that the new setting took effect.
 
 ## Clean Installation
 

@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## 26.12.0
+
+See `image-manifest/manifest.yaml` for the complete chart and container image
+version set for this release.
+
+### Added
+
+- GCP (GKE) infrastructure skills under `csp-infra/gcp/`, with GCP support in
+  the stack and in-place upgrade orchestrators.
+
+### Updated
+
+- NVCF 1.1.1 skills and container cache, using control-plane 1.1.9,
+  compute-plane 1.1.1, and observability 1.1.0 runtime sources.
+- AWS, Azure, caches, auxiliary-service, and Storage API skills refreshed from
+  upstream.
+- Chart and image pins refreshed to manifest 26.12.0, with public source
+  registry mappings preserved. OVCC uses chart 4.0.5 and container image 3.0.5.
+  LLS streaming proxy and TURN use 4.0.3.
+
+### Fixed
+
+- OVCC deployment guidance now sets storage service
+  `UCC_PROXY_SSL_VERIFYCERT="insecure"` and drops `UCC_PROXY_SSL_VERIFYHOST`.
+  Starting with storage service 1.2.4, the old `"false"` value causes HTTP 500
+  dispatch failures.
+
+### Removed
+
+- The deprecated GXCache skill and its version pins. ECR and ACR mirror skills
+  drop the GXCache group. Use OVDC for shader caching.
+
 ## 26.10.1
 
 See `image-manifest/manifest.yaml` for the complete chart and container image

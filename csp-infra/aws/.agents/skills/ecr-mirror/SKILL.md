@@ -5,6 +5,8 @@ version: "1.2.0"
 author: NVIDIA Omniverse Streaming
 tags: ["aws", "ecr", "regsync", "nvcf"]
 tools: ["Shell", "Read", "Write"]
+metadata:
+  author: "NVIDIA Omniverse Streaming"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -64,7 +66,6 @@ mapping as the Azure ACR mirror flow:
 | `nvcf-self-managed-stack` | `nvcf_self_managed_stack` |
 | `nvcf-compute-plane-stack` | `nvcf_compute_plane_stack` |
 | `container_cache` | `container_cache` |
-| `gxcache` | `gxcache` |
 | `ucc` | `ucc` |
 | `ddcs` | `ddcs` |
 | `ovdc` | `ovdc` |

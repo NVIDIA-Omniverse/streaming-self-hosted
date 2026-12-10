@@ -1,7 +1,7 @@
 
 # OVCC Cloud Knowledge Base
 
-Cloud-specific operational details for OVCC deployments. Use these sections during the conversation to inform advice. This skill uses chart 4.0.4 with `usd-content-cache:3.0.2`. The operational guidance originates with UCC; validate historical sizing and performance observations for the selected image and workload.
+Cloud-specific operational details for OVCC deployments. Use these sections during the conversation to inform advice. This skill uses chart 4.0.5 with `usd-content-cache:3.0.5`. The operational guidance originates with UCC; validate historical sizing and performance observations for the selected image and workload.
 
 ## GKE
 
@@ -60,7 +60,7 @@ install will succeed but PVCs will fail to attach with
 pd-ssd throughput scales linearly: `0.48 MB/s × disk_size_GB`, capped
 at 1,200 MB/s. A 2,048 GiB PVC delivers ~983 MB/s.
 
-**GCS backend is built in.** The OVCC runtime (`usd-content-cache:3.0.2`) includes the GCS backend, and the `ovcontentcache` chart (>= 4.0.x) enables `azure`, `s3`, `gcs`, and `nucleus` by default. When deploying for GCS, no special chart version is needed beyond the `4.0.4` pin; just ensure the `gcs` backend is included (it is by default) and provide HMAC credentials.
+**GCS backend is built in.** The OVCC runtime (`usd-content-cache:3.0.5`) includes the GCS backend, and the `ovcontentcache` chart (>= 4.0.x) enables `azure`, `s3`, `gcs`, and `nucleus` by default. When deploying for GCS, no special chart version is needed beyond the `4.0.5` pin; just ensure the `gcs` backend is included (it is by default) and provide HMAC credentials.
 
 **Monitoring.** Use `metrics.prometheus.podMonitoring.enabled=true` on GKE. The ServiceMonitor CRD does not exist on GKE — setting `serviceMonitor.enabled=true` will fail silently (no scraping). GKE Managed Prometheus runs as a DaemonSet in `gmp-system` and is enabled by default on new clusters.
 
@@ -179,7 +179,7 @@ worker_connections = (Max_SNAT / Num_Pods / Num_vCPUs) × 1.2
 
 **Monitoring.** Use `metrics.prometheus.serviceMonitor.enabled=true` on AKS (same as EKS). PodMonitoring is GKE-only.
 
-**MEGA 0.2.11 production baseline (Azure).** Historical reference for sizing comparisons, collected on the predecessor UCC deployment; revalidate for OVCC image 3.0.2:
+**MEGA 0.2.11 production baseline (Azure).** Historical reference for sizing comparisons, collected on the predecessor UCC deployment; revalidate for OVCC image 3.0.5:
 
 | Property | Value |
 |---|---|

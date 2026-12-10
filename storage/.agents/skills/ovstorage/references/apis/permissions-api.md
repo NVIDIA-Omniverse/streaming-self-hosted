@@ -1,8 +1,9 @@
 # Permissions API Reference
 
-> **Deployment info** (Helm charts, values files, Cedar Policy setup) is in `references/deployment/`.
-> This file covers the **API specification** — how to check authorization decisions using the
-> Permissions API.
+> **Deployment info** (Helm chart, values files, Cedar Policy setup) for the NVIDIA pre-built
+> **Permission Service** is in `references/deployment/production-adapter-stack.md` (Permission
+> Service section). This file covers the **API specification** — how to check authorization
+> decisions using the Permissions API.
 
 ---
 
@@ -21,8 +22,10 @@ infrastructure. It answers one question: **Can Principal P perform Action A on R
 | **C**ontext | Additional context (optional) | Caller IP, geolocation |
 
 **Key design points:**
-- The Permission Service **reads from** the underlying authorization system — it does not configure
-  or manage authorization rules. Rules are managed by the customer's authorization system.
+- The Permissions decision API evaluates authorization; its contract does not prescribe
+  how rules are managed. The NVIDIA reference Permission Service separately exposes
+  policy and service-metadata management APIs backed by Cedar and PostgreSQL. See
+  [Permission Service deployment](../deployment/production-adapter-stack.md) for those APIs.
 - Supports any authorization model: RBAC, ABAC, ReBAC, ACL, etc.
 - Uses OpenID Connect for authentication by default.
 - Clients should cache authorization decisions using the `Cache-Control` headers in responses.
@@ -33,6 +36,12 @@ infrastructure. It answers one question: **Can Principal P perform Action A on R
 - REST: `Authorization: Bearer <accessToken>`
 
 ---
+
+Before generating authorization bindings, acquire the exact released
+`permission-api:1.0.0-beta.1` definitions **and imports** through the
+[NGC resource](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/omniverse/resources/permission-api).
+A decision API call does not configure policies; use the reference service's
+separate management APIs when policy administration is the actual task.
 
 ## Two Use Cases
 
@@ -224,12 +233,19 @@ Checks if the specified principal has access to perform a single action on a res
 
 | Status | Meaning |
 |--------|---------|
+| 400 | Parsed payload violates field constraints, including missing required fields |
 | 401 | Missing, invalid, or expired bearer or principal token |
 | 403 | Caller is unauthorized to check permissions for the specified principal |
-| 413 | Request body exceeds maximum allowed size |
-| 422 | Invalid request body (missing required fields or wrong format) |
-| 429 | Rate limit exceeded; service MAY include `Retry-After` header |
+| 429 | Rate limit exceeded; the gRPC error table also maps oversized requests to REST 429; service MAY include `Retry-After` |
 | 500 | Unexpected server error |
+
+These codes follow the [beta.1 REST error definitions](https://docs.omniverse.nvidia.com/ovstorage/permission-api/1.0.0-beta.1/rest-api.html)
+and [gRPC-to-REST mapping](https://docs.omniverse.nvidia.com/ovstorage/permission-api/1.0.0-beta.1/grpc.html#permission-api-grpc-error-conditions).
+The REST page does not explicitly list oversized requests. It requires 403 for a
+forbidden delegated-principal check, while the gRPC page permits an alternative
+OK response carrying deny and requires transport parity. Resolve those documentation
+differences against the selected contract and implementation before asserting parity;
+they do not permit returning a policy denial for a missing required action.
 
 ---
 
@@ -359,12 +375,14 @@ Note: `summary` is only present when `condition` is `"and"` or `"or"`.
 
 | Status | Meaning |
 |--------|---------|
+| 400 | Parsed payload violates field constraints, including missing required fields or duplicate action pairs |
 | 401 | Missing, invalid, or expired bearer or principal token |
 | 403 | Caller unauthorized to check permissions for specified principal |
-| 413 | Request body exceeds maximum size (example: 4MB limit) |
-| 422 | Invalid request body |
-| 429 | Rate limit exceeded; service MAY include `Retry-After` header |
+| 429 | Rate limit exceeded; the gRPC error table also maps oversized requests to REST 429; service MAY include `Retry-After` |
 | 500 | Unexpected server error |
+
+Use the versioned error definitions and documentation-conflict note in the
+[single-check error guidance](#post-v1betaauthorization) for both endpoints.
 
 ---
 
@@ -388,4 +406,7 @@ The Permission Service supports two authorization-policy backends:
 
 Set the backend via the `DATABASE_TYPE` environment variable on the Permission Service container.
 
-See [Custom Permissions Adapter](references/development/custom-permissions-adapter.md) for Cedar Policy format details and examples.
+These backend choices belong to the NVIDIA implementation, not the decision API
+contract. Follow [Permission Service deployment](../deployment/production-adapter-stack.md#permission-service-optional)
+for database and administration choices, and [custom adapter development](../development/custom-permissions-adapter.md)
+when implementing the contract against another authorization system.

@@ -8,6 +8,18 @@
 
 ## Overview
 
+Use NGC resource `storage-api:1.0.0-beta.4` with the [published beta.3
+documentation](https://docs.omniverse.nvidia.com/ovstorage/storage-api/1.0.0-beta.3/index.html).
+The reviewed beta.4 ZIP (SHA-256
+`e7339b1ff65bc765a3696e31c510b5cab4f9f3f9a5d7b2f6c13ae68741e30e75`)
+contains malformed OpenAPI YAML: reference entries have an empty key where
+`$ref` is expected. All nine OpenAPI files fail YAML parsing. Treat generation
+from those files as blocked until a corrected, versioned artifact is supplied;
+do not silently repair the released contract or substitute a different version.
+Its protobuf definitions and conformance sources are separately inspectable;
+successful inspection does not establish that a generated client or adapter passes
+the suite.
+
 The Storage API is a gRPC and REST/OpenAPI specification for the data access layer within the
 Omniverse platform. A Storage Service adapter implements this API on top of any backend storage
 system (S3, Azure Blob, a local filesystem, a custom database, etc.).
@@ -113,6 +125,21 @@ Reflects which services are implemented by this server.
 ### FileObjectService
 
 Core data-object operations: read, write, stat, delete, enumerate. Supports direct streaming and redirect-based upload/download flows.
+
+For reverse-proxy or firewall planning, verify these three boundaries before
+assuming a private API URL contains all data traffic:
+
+1. **Transfer contract:** the selected operation may return a separate upload or
+   download destination. Read its method, headers and authentication requirements.
+2. **Backend configuration:** follow the selected version's [Storage backend and
+   endpoint definitions](https://docs.omniverse.nvidia.com/ovstorage/storage-service/1.2.3/helm/storage-backend.html)
+   for addressing, transfer/proxy behavior and limits. Do not invent a universal
+   disable-redirect setting. Check client reachability and TLS for each actual host.
+3. **Credential boundary:** validate the destination's scheme, host and effective
+   port against explicitly allowed backend origins. Do not forward the caller's
+   Storage bearer token or cookies to arbitrary returned origins, including later
+   redirects. Use only documented transfer credentials/headers and preserve the
+   signed URL without logging its value.
 
 | RPC | Request | Response | Streaming | Description |
 |-----|---------|----------|-----------|-------------|

@@ -3,7 +3,7 @@
 
 The generated `ovcc-deploy.sh` MUST follow this structure. Substitute backend-specific flags from the SKILL.md Backend Configuration Reference. Produce the script for human review before execution; SKILL.md's Outputs section governs where it is stored.
 
-The chart is `ovcontentcache` (NGC catalog name) but the container image repository is `usd-content-cache`. Pin the chart at `OVCC_CHART_VERSION=4.0.4` and keep `image.tag: "3.0.2"` in the platform values file passed as `OVCC_VALUES_FILE`. All bundled platform files include this security-patch override because the chart still defaults to 3.0.1. Record any release-manifest discrepancy; a different image requires an explicit user selection documented in the maintained values file and review output.
+The chart is `ovcontentcache` (NGC catalog name) but the container image repository is `usd-content-cache`. Pin the chart at `OVCC_CHART_VERSION=4.0.5` and keep `image.tag: "3.0.5"` in the platform values file passed as `OVCC_VALUES_FILE`. Chart 4.0.5 defaults to 3.0.5 and rejects older image tags; the bundled platform files set the tag explicitly so the rendered image is reviewable. Record any release-manifest discrepancy; a different image requires an explicit user selection documented in the maintained values file and review output.
 
 ## Step 1 — Preflight
 
@@ -55,8 +55,8 @@ esac
 REPLICA_COUNT="${REPLICA_COUNT:-1}"
 OVCC_NAMESPACE="${OVCC_NAMESPACE:-ovcc}"
 OVCC_IMAGE_REGISTRY="${OVCC_IMAGE_REGISTRY:-nvcr.io}"
-OVCC_IMAGE_TAG="${OVCC_IMAGE_TAG:-3.0.2}"
-OVCC_CHART_VERSION="${OVCC_CHART_VERSION:-4.0.4}"
+OVCC_IMAGE_TAG="${OVCC_IMAGE_TAG:-3.0.5}"
+OVCC_CHART_VERSION="${OVCC_CHART_VERSION:-4.0.5}"
 PVC_SIZE_GI="${PVC_SIZE_GI:-2048}"
 NGC_SECRET_NAME="${NGC_SECRET_NAME:-ngc-secret}"
 
@@ -234,7 +234,7 @@ results in a doubled registry prefix (e.g. `nvcr.io/nvcr.io/...`). The
 reference values files leave `image.repository` to the script's public default
 `nvidia/omniverse/usd-content-cache`. For a customer mirror, set
 `OVCC_IMAGE_REPOSITORY` to its image path independently of the chart repository.
-Keep `image.tag: "3.0.2"` in the selected values file, including copies for
+Keep `image.tag: "3.0.5"` in the selected values file, including copies for
 other platforms or backends.
 Keep the upstream setting in the maintained values file. The synced script defaults `OVCC_IMAGE_TAG` from the repo manifest and applies it explicitly during install and scale so the manifest remains authoritative.
 
@@ -254,7 +254,7 @@ with_cache_helm_repo helm install ovcc "${HELM_CHART_PATH}" \
 
 | Override | Why it stays as `--set` (not in the values file) |
 |---|---|
-| `--version` | Pin the `ovcontentcache` chart at `OVCC_CHART_VERSION` (default `4.0.4`); the chart name does not exist before `4.0.3`. |
+| `--version` | Pin the `ovcontentcache` chart at `OVCC_CHART_VERSION` (default `4.0.5`); the chart name does not exist before `4.0.3`. |
 | `replicaCount` | Computed per deployment from the queue-depth formula |
 | `image.tag` | Repo-manifest image version injected as `OVCC_IMAGE_TAG`; passed on install and scale so a maintained values file cannot restore an older tag. |
 | `image.registry` | Registry hostname (e.g. `nvcr.io`). Must be set separately from repository. |
@@ -272,7 +272,7 @@ Use pod status, logs, and an external curl pod for validation.
 echo "--- Pod status ---"
 kubectl get pods -n "${OVCC_NAMESPACE}" -l app.kubernetes.io/name=ovcc
 
-echo "--- Pod images (expect usd-content-cache:3.0.2 in the selected registry/org) ---"
+echo "--- Pod images (expect usd-content-cache:3.0.5 in the selected registry/org) ---"
 kubectl get pods -n "${OVCC_NAMESPACE}" -l app.kubernetes.io/instance=ovcc \
   -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}'
 

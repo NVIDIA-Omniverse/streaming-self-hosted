@@ -12,9 +12,10 @@ description: >-
 license: Apache-2.0
 allowed-tools: Bash, Read, Edit, Grep, Glob
 metadata:
+  author: "NVIDIA Omniverse Streaming"
   internal: false
-  version: "1.1.1"
-  tags: [streaming, upgrade, orchestrator, streaming-staging, aws, azure, manifest]
+  version: "1.2.1"
+  tags: [streaming, upgrade, orchestrator, streaming-staging, aws, azure, gcp, manifest]
   languages: [bash, yaml]
   frameworks: [helmfile, helm, kubectl]
   domain: cloud-infrastructure
@@ -38,14 +39,17 @@ control-plane or compute-plane releases from a new manifest.
 This orchestrator may coordinate:
 
 - Provider-native registry mirroring for changed artifacts. Use the target OCI
-  registry selected for the CSP, such as ACR on Azure or ECR on AWS.
+  registry selected for the CSP, such as ACR on Azure, ECR on AWS, or Artifact
+  Registry on GCP.
 - Manifest-driven NVCF control-plane and compute-plane upgrades through
   `nvcf/.agents/skills/nvcf-inplace-upgrade/SKILL.md`.
 - Streaming adjunct upgrades such as LLS and TURN when requested or when their
   manifest entries changed.
 - Cache, storage, and validation phases when they are explicitly in scope.
+- Legacy GxCache retirement when the target release removes it, following
+  [Deprecated GXCache Retirement](#deprecated-gxcache-retirement).
 
-It does not recreate AKS/EKS clusters, node pools, VPC/VNet, namespaces, PVCs,
+It does not recreate AKS/EKS/GKE clusters, node pools, VPC/VNet, namespaces, PVCs,
 registration records, or cloud storage as part of a normal upgrade. Route those
 to provider infrastructure skills only when the operator explicitly asks for an
 infrastructure repair or version upgrade.
@@ -67,7 +71,7 @@ Discover or collect before sequencing:
 | --- | --- |
 | CSP | User prompt, `streaming-env.sh`, kube context, or target registry host. |
 | Cluster name | User prompt, `streaming-env.sh`, Terraform outputs, or kube context. |
-| Account/subscription and region/location | `aws sts get-caller-identity`, `az account show`, env file, or user prompt. |
+| Account/subscription and region/location | `aws sts get-caller-identity`, `az account show`, `gcloud config get-value project`, env file, or user prompt. |
 | Current manifest | Existing deployment bundle, previous release artifact, or operator-provided path. |
 | Candidate manifest | New `image-manifest/manifest.yaml` from the streaming release artifact. |
 | Installed components | Helm releases, namespaces, and registration files. |
@@ -101,7 +105,7 @@ Before sequencing component upgrades, report the prerequisite status:
   NVCF version path when NVCF artifacts changed.
 - Artifact readiness for every changed image and chart in the target OCI
   registry. Select the provider mirror flow from CSP: ECR for AWS, ACR for
-  Azure.
+  Azure, Artifact Registry for GCP.
 - Maintenance window and expected downtime risk for stateful dependencies,
   one-replica services, LLS/TURN, caches, storage APIs, and validation traffic.
 - A backup or snapshot recommendation, operator-reported status, and rollback
@@ -164,19 +168,22 @@ migrations separately. If the diff cannot identify current versions or workload
 types, stop before Apply and report what must be inspected to complete the
 impact summary.
 
+Compare removed components as well as version changes. When the candidate
+manifest omits `gxcache` and the live cluster still uses it, include a retirement
+row and prepare the NVCA consumer-disable override before the compute phase.
+
 ## Child Skill Routing
 
 Read each child skill before executing that phase.
 
-| Phase | AWS child skill | Azure child skill | Purpose |
-| --- | --- | --- | --- |
-| Registry mirror | `csp-infra/aws/.agents/skills/ecr-mirror/SKILL.md` | `csp-infra/azure/.agents/skills/acr-mirror/SKILL.md` | Mirror changed NVCF and in-scope component images/charts into the target registry. |
-| NVCF in-place upgrade | `nvcf/.agents/skills/nvcf-inplace-upgrade/SKILL.md` | same | Upgrade existing NVCF control-plane and compute-plane releases from the candidate manifest. |
-| NVCF CLI checks | `nvcf/.agents/skills/nvcf-self-managed-cli/SKILL.md` | same | Run post-upgrade NVCF status, function, or registration checks when needed. |
-| LLS | `nvcf/.agents/skills/nvcf-lls-install/SKILL.md` | same | Upgrade/validate LLS when streaming media ingress is in scope. |
-| GXCache | `caches/.agents/skills/nvcf-gxcache/SKILL.md` | same | Upgrade/validate GXCache when shader cache is in scope. |
-| OVDC or OV Content Cache | `caches/.agents/skills/caches-ovdc-deploy/SKILL.md`, `caches/.agents/skills/caches-ovcontentcache-deploy/SKILL.md` | same | Upgrade/validate cache services only when selected. |
-| Storage APIs | `storage/.agents/skills/ovstorage/SKILL.md` | same | Upgrade/validate storage APIs only when selected. |
+| Phase | AWS child skill | Azure child skill | GCP child skill | Purpose |
+| --- | --- | --- | --- | --- |
+| Registry mirror | `csp-infra/aws/.agents/skills/ecr-mirror/SKILL.md` | `csp-infra/azure/.agents/skills/acr-mirror/SKILL.md` | `csp-infra/gcp/.agents/skills/gar-mirror/SKILL.md` | Mirror changed NVCF and in-scope component images/charts into the target registry. |
+| NVCF in-place upgrade | `nvcf/.agents/skills/nvcf-inplace-upgrade/SKILL.md` | same | same | Upgrade existing NVCF control-plane and compute-plane releases from the candidate manifest. |
+| NVCF CLI checks | `nvcf/.agents/skills/nvcf-self-managed-cli/SKILL.md` | same | same | Run post-upgrade NVCF status, function, or registration checks when needed. |
+| LLS | `nvcf/.agents/skills/nvcf-lls-install/SKILL.md` | same | same | Upgrade/validate LLS when streaming media ingress is in scope. |
+| OVDC or OV Content Cache | `caches/.agents/skills/caches-ovdc-deploy/SKILL.md`, `caches/.agents/skills/caches-ovcontentcache-deploy/SKILL.md` | same | same | Upgrade/validate cache services only when selected. |
+| Storage APIs | `storage/.agents/skills/ovstorage/SKILL.md` | same | same | Upgrade/validate storage APIs only when selected. |
 
 ## Upgrade Sequence
 
@@ -196,20 +203,105 @@ Read each child skill before executing that phase.
    sets, plus `nvcf-observability-stack` when its profile is enabled. Validate
    charts referenced by local paths from the bundled chart files and versions.
 6. Run the NVCF in-place upgrade child skill when NVCF manifest entries or
-   in-scope bundle/templates changed. It owns dependency ordering, shared
+   in-scope bundle/templates changed, or authorized GxCache retirement requires
+   an NVCA configuration change. It owns dependency ordering, shared
    observability, the conditional hostname-policy pre-step, final upgrade
    receipt, compute plane, rollback and manifest-based image-drift checks.
-7. Upgrade auxiliary services, caches, or storage only when their installed
+7. Complete [Deprecated GXCache Retirement](#deprecated-gxcache-retirement)
+   when the target release removes GxCache; validate OVDC and workers before
+   uninstalling the retired service.
+8. Upgrade auxiliary services, caches, or storage only when their installed
    component versions are in scope and their artifacts are mirrored. For
    LLS/TURN, render with the exact post-renderer used for apply and run the child
    skill's route-contract gate before mutation and again against live state.
-8. Run validation at the level requested by the operator: control-plane health,
+   On GCP, NVCF container cache node pulls are wired through GKE node-pool
+   containerd `registryHosts` (`csp-infra/gcp/.agents/skills/gke-container-cache/SKILL.md`)
+   instead of the chart DaemonSet. Upgrade the chart with the same
+   post-renderer that drops the DaemonSet. A cache endpoint or CA change
+   updates node-pool `registryHosts`, which recreates nodes by surge upgrade
+   and restarts their workloads (for example OVDC, LLS, NVCA, GPU workers);
+   treat it as a separate, approved node-pool change. Storage APIs on GCS use
+   the S3 adapter; storage-event notification checks are not applicable on GCP.
+9. Run validation at the level requested by the operator: control-plane health,
    NVCF CLI status, function readiness, protocol-specific LLS/TURN routing, or
    full streaming playback.
 
 Stop after any failed gate. Report the failed phase, owner skill, failing
 evidence, and the next safe recovery action. Do not continue to later component
 upgrades after a stateful dependency failure.
+
+## Deprecated GXCache Retirement
+
+Compare removed manifest groups and releases as well as additions and version
+changes. If the target release deprecates GXCache in favor of OVDC and the
+cluster still has GXCache installed, include an explicit `Retire GXCache` row
+in the impact table. Record the installed Helm release/namespace, release-note
+evidence, consumers, PVC retention, outage risk, and rollback materials. Manifest
+absence alone does not authorize uninstalling an existing release; use the
+operator's explicit retirement instruction when it is already provided.
+
+Plan and Diff modes only inspect and report. In Apply mode, include retirement
+in the normal upgrade impact and authorization; reuse an explicit retirement
+instruction already given by the operator. Run this phase even when no NVCF
+image/chart version changed. If GxCache is already absent, verify no injecting
+webhook or worker dependency remains and report `not installed; skipped`. API
+or permission failures are not evidence of absence.
+
+When retirement is authorized:
+
+1. Inspect the installed GXCache manifest, hooks, admission webhook, namespace,
+   PVCs, and StatefulSet PVC retention before changing it. Preserve cache PVCs
+   and the namespace. Discover actual release/namespace names from Helm chart
+   metadata; historical defaults were `gxcache`/`gxcache`, not a required
+   identity. Confirm webhook ownership through release metadata and its Service
+   references. Update any owning GitOps/Helmfile source so it cannot reinstall
+   GxCache. Keep captured Helm values/manifests in restricted local artifacts;
+   do not print credentials. Namespace/PVC/PV deletion is outside this phase.
+2. Upgrade and verify OVDC using the selected manifest, retaining the site's
+   storage, placement, client endpoint, and shader-cache configuration.
+3. Inspect NVCA's effective Helm values, operator arguments, generated agent
+   ConfigMap, active function/task pods, and maintained workload configuration
+   for GXCache consumers. Do not assume the new NVCA chart disables GXCache:
+   charts can default `enableGXCache: true`. Set the supported chart value
+   `enableGXCache: false` in the retained registration/site values passed to
+   the NVCA upgrade, and render/diff that exact configuration.
+4. After NVCA is healthy, verify `--enable-gxcache` is absent and the generated
+   agent configuration no longer enables the `GXCache` feature. Verify active
+   consumers use OVDC and no longer depend on the GXCache Service or injection
+   webhook. Do not restart or edit unrelated workloads to hide a reference.
+   For worker charts exposing them, persist `gxcache.enabled: false` and
+   `gxcache.autoinject: false` under the chart's supported worker values path
+   (for Kit: `srtx.write-render-worker.gxcache`). Inspect actual admission
+   selectors as well; chart values alone do not prove NVCA-generated pods are
+   exempt. If an active consumer remains, stop retirement and report it. An
+   authorized function stop/restart or worker rollout must preserve its
+   definition and restore deployment afterward; include session interruption
+   in the impact summary. Do not mass-delete pods or user functions.
+5. Save the GXCache chart identity, values, manifest, and Helm history. Inspect
+   uninstall hooks for PVC/data deletion or shared-resource changes; stop if
+   retention cannot be guaranteed. Also check release-managed PVCs and
+   StatefulSet `persistentVolumeClaimRetentionPolicy.whenDeleted`; ensure
+   uninstall cannot remove the retained data. While the webhook backend is
+   still healthy, remove only its exact, verified GxCache admission entries,
+   preserving unrelated entries in any shared configuration. Verify worker
+   creation is no longer dependent on that backend before uninstall. Never
+   delete admission configurations by a broad label/name-substring selector.
+   Uninstall only the inventoried active release using
+   `helm uninstall "$GXCACHE_RELEASE" --namespace "$GXCACHE_NAMESPACE" --keep-history --wait --timeout 10m`,
+   with both variables set to its verified identity. Stop on failure; skip an
+   already-uninstalled release on retries. Do not delete its namespace, PVCs,
+   PVs, or shared NetworkPolicies as cleanup.
+6. Verify the active release and its webhook are absent (retained uninstalled
+   Helm history is expected), retained PVCs remain, OVDC
+   and NVCA are healthy, and selected streaming/cache checks pass. Report the
+   retirement separately from image upgrades, including retained data and
+   any remaining inactive policy/configuration references.
+
+Keep the previous GXCache chart and values available for reinstalling the
+release against its retained storage. Helm reinstall alone does not switch
+clients back or restore deleted data. Restore the service/webhook backend and
+verify health before restoring admission registration and worker injection.
+NVCF rollback alone does not undo GxCache removal.
 
 ## Recovery And Rollback
 
@@ -298,4 +390,5 @@ Return:
   validation source/result, security mode, and any untested media modes.
 - Remaining old images, if any, and whether they are live workloads or completed
   hook jobs.
+- GxCache retirement result, consumer/webhook checks, and retained storage.
 - Rollback artifacts kept for the operator.

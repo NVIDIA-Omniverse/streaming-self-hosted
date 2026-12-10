@@ -21,7 +21,7 @@ tools: [Shell, Read, Edit, Grep, Glob]
 metadata:
   internal: false
   author: "nvcf-core-eng <nvcf-core-eng@exchange.nvidia.com>"
-  version: "1.0"
+  version: "1.0.0"
   tags: [nvcf, self-managed, self-hosted, kai-scheduler, smb-csi, csi-driver-smb, prereq, nvca-prereq, shared-storage]
   languages: [bash, yaml]
   frameworks: [helm, kubectl]
