@@ -60,20 +60,27 @@ releases:
 
   # --- NVCF Services ---
   - name: api-keys
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-api-keys" "1.8.2" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-api-keys" "1.9.4" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: api-keys
     inherit:
       - template: service
 
   - name: sis
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-sis" "2.4.2" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    {{- $sisChartPath := dig "sis" "chartPath" "" .Values }}
+    chart: {{ $sisChartPath | default "nvcf/helm-nvcf-sis" | quote }}
+    {{- if not $sisChartPath }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-sis" "2.6.3" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    {{- end }}
     namespace: sis
-    inherit:
-      - template: service
     condition: icms.enabled
+    values:
+      - ../global.yaml.gotmpl
+      - ../secrets/{{ requiredEnv "HELMFILE_ENV" }}-secrets.yaml
+    labels:
+      release-group: services
 
   - name: api
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-api" "1.27.5" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-api" "1.35.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     inherit:
       - template: service
@@ -94,7 +101,7 @@ releases:
       - nvcf/reval
 
   - name: nvct-api
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-nvct-api" "1.6.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-nvct-api" "1.11.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     inherit:
       - template: service
@@ -114,7 +121,7 @@ releases:
       - nvcf/api
 
   - name: invocation-service
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-invocation-service" "1.6.2" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-invocation-service" "1.10.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     inherit:
       - template: service
@@ -122,16 +129,32 @@ releases:
       - nvcf/api
 
   - name: grpc-proxy
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-grpc-proxy" "1.7.4" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-grpc-proxy" "1.14.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     inherit:
       - template: service
     needs:
       - nvcf/api
 
+  - name: worker-callback-proxy
+    {{- $workerCallbackProxyChartPath := dig "workerCallbackProxy" "chartPath" "" .Values }}
+    chart: {{ $workerCallbackProxyChartPath | default "nvcf/helm-nvcf-worker-callback-proxy" | quote }}
+    {{- if not $workerCallbackProxyChartPath }}
+    version: 0.1.0
+    {{- end }}
+    namespace: nvcf
+    condition: workerCallbackProxy.enabled
+    values:
+      - ../global.yaml.gotmpl
+    labels:
+      release-group: services
+    needs:
+      # Envoy mounts the CA from the grpc-proxy HTTP/3 certificate Secret.
+      - nvcf/grpc-proxy
+
   - name: ratelimiter
     chart: nvcf/helm-nvcf-rate-limiter
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-rate-limiter" "1.2.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: 1.4.1
     namespace: nvcf
     condition: rateLimiter.enabled
     values:
@@ -142,21 +165,22 @@ releases:
       - nvcf/api
 
   - name: ess-api
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-ess-api" "1.8.3" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-ess-api" "1.11.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: ess
     inherit:
       - template: service
 
   - name: notary-service
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-notary-service" "1.6.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-notary-service" "1.9.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     inherit:
       - template: service
 
   - name: admin-issuer-proxy
     chart: nvcf/helm-admin-token-issuer-proxy
-    version: {{ dig "nvcf-self-managed-stack" "helm-admin-token-issuer-proxy" "1.5.3" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-admin-token-issuer-proxy" "1.7.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: api-keys
+    condition: adminIssuerProxy.enabled
     values:
       - ../global.yaml.gotmpl
     # Finding #22 (E2E 2026-04-20): admin-issuer-proxy was not installed by
@@ -187,7 +211,7 @@ releases:
 
   - name: reval
     chart: nvcf/helm-reval
-    version: {{ dig "nvcf-self-managed-stack" "helm-reval" "1.4.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-reval" "1.6.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     values:
       - ../global.yaml.gotmpl
@@ -196,15 +220,15 @@ releases:
 
   - name: nats-auth-callout-service
     chart: nvcf/helm-nvcf-nats-auth-callout-service
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-nats-auth-callout-service" "1.2.1" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-nats-auth-callout-service" "1.4.2" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nats-system
     values:
       - ../global.yaml.gotmpl
       - image:
           repository: {{ .Values.global.image.registry }}/{{ .Values.global.image.repository }}/nvcf-nats-auth-callout-service
-          {{- with dig "natsAuthCalloutService" "image" "tag" "" .Values }}
-          tag: {{ . | quote }}
-          {{- end }}
+          # Chart 1.4.2 defaults to appVersion 0.8.7. 0.8.8 is the same service
+          # rebuilt with Go 1.26.10 and the patched CA bundle (CVE-2026-111943).
+          tag: {{ dig "natsAuthCalloutService" "image" "tag" "" .Values | default "0.8.8" | quote }}
       - serviceConfig:
           service:
             nats_url: "nats://nats.nats-system.svc.cluster.local:4222"
@@ -213,6 +237,13 @@ releases:
           name: nats-nkeys
           key: auth-callout-plugin.yaml
           mountPath: /etc/plugin-config/plugin.yaml
+      {{- if eq (dig "nats" "workerAuth" "nkey" .Values | toString) "token" }}
+      # The plugin config is read only at start-up, so a new worker auth mode or
+      # webhook URL must change the pod template to restart the auth callout.
+      - podAnnotations:
+          nvcf.nvidia.com/nats-worker-auth: token
+          nvcf.nvidia.com/nats-worker-auth-webhook-url: {{ dig "nats" "authCallout" "workerTokenAuth" "webhookUrl" "" .Values | quote }}
+      {{- end }}
       - extraEnvs:
           - name: NVCF_NATS_AUTH_CALLOUT_SERVICE_SERVICE_NKEY__SEED
             valueFrom:
@@ -235,7 +266,7 @@ releases:
     {{- $llmRequestRouterChartPath := dig "addons" "llm" "requestRouter" "chartPath" "" .Values }}
     chart: {{ $llmRequestRouterChartPath | default "nvcf/helm-nvcf-llm-request-router" | quote }}
     {{- if not $llmRequestRouterChartPath }}
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-llm-request-router" "1.14.3" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-llm-request-router" "1.18.2" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     {{- end }}
     namespace: nvcf
     condition: addons.llm.enabled
@@ -248,7 +279,7 @@ releases:
 
   - name: llm-api-gateway
     chart: nvcf/helm-nvcf-llm-api-gateway
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-llm-api-gateway" "1.4.3" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-llm-api-gateway" "1.12.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
     namespace: nvcf
     condition: addons.llm.enabled
     values:
@@ -259,7 +290,7 @@ releases:
       release-group: services
 
   - name: vanity-gateway
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-vanity-gateway" "0.5.0" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: 0.11.0
     namespace: nvcf
     condition: addons.vanityGateway.enabled
     inherit:
@@ -271,11 +302,23 @@ releases:
 
   - name: nvcf-ui
     chart: nvcf/helm-nvcf-ui
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-ui" "1.1.4" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: 1.1.4
     namespace: nvcf-ui
     condition: addons.nvcfUi.enabled
     values:
       - ../global.yaml.gotmpl
+    labels:
+      release-group: services
+
+  - name: event-ledger
+    chart: nvcf/helm-nvcf-event-ledger
+    version: 0.10.2
+    namespace: nvcf
+    condition: addons.eventLedger.enabled
+    values:
+      - ../global.yaml.gotmpl
+    needs:
+      - api-keys/api-keys
     labels:
       release-group: services
 
@@ -284,7 +327,7 @@ releases:
     {{- $gatewayRoutesChartPath := dig "ingress" "gatewayApi" "chartPath" "" .Values }}
     chart: {{ $gatewayRoutesChartPath | default "nvcf/nvcf-gateway-routes" | quote }}
     {{- if not $gatewayRoutesChartPath }}
-    version: {{ dig "nvcf-self-managed-stack" "helm-nvcf-gateway-routes" "1.18.3" (readFile "../../../image-manifest/manifest.yaml" | fromYaml) }}
+    version: 1.18.3
     {{- end }}
     needs:
       - nvcf/notary-service

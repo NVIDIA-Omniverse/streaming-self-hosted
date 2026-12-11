@@ -5,6 +5,8 @@ version: "1.1.0"
 author: NVIDIA Omniverse Streaming
 tags: ["aws", "eks", "validation", "gpu"]
 tools: ["Shell", "Read", "Write"]
+metadata:
+  author: "NVIDIA Omniverse Streaming"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->

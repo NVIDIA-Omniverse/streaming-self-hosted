@@ -1,4 +1,4 @@
-# OVDC 6.0.1 PVC example; adapt capacity, memory and placement to the workload.
+# OVDC 6.0.3 PVC example; adapt capacity, memory and placement to the workload.
 # Requires an existing gp3 StorageClass or a STORAGE_CLASS override.
 # Verify EBS CSI, EC2 node disk limits and provisioned IOPS/throughput.
 # Prometheus /metrics stays enabled; unconfigured OTLP exporters are disabled.

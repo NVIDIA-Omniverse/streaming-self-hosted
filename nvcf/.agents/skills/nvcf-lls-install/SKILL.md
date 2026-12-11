@@ -5,6 +5,8 @@ version: "1.0.0"
 author: nvcf-auxiliary-services
 tags: [nvcf, lls, helm, kubernetes, streaming-proxy, turn, udp, tcp]
 tools: [Shell, Read, Write]
+metadata:
+  author: "nvcf-auxiliary-services"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->

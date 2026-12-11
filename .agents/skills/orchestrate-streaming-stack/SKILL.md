@@ -1,13 +1,15 @@
 ---
 name: orchestrate-streaming-stack
-description: Orchestrate an end-to-end NVIDIA self-managed streaming stack across AWS, Azure, or generic Kubernetes. Use when planning, generating, sequencing, deploying, or validating the full path from CSP or generic Kubernetes base infrastructure through NVCF self-managed control plane, NVCF auxiliary services, caches, storage APIs, and post-deploy readiness gates. Trigger when the user asks for orchestration, full-stack setup, bring-up order, runbook, dependency sequencing, AWS/Azure/generic Kubernetes streaming deployment, csp-infra plus NVCF, caches, or storage API coordination. Do not use for a single component task when the user explicitly asks only for one child skill.
+description: Orchestrate an end-to-end NVIDIA self-managed streaming stack across AWS, Azure, GCP, or generic Kubernetes. Use when planning, generating, sequencing, deploying, or validating the full path from CSP or generic Kubernetes base infrastructure through NVCF self-managed control plane, NVCF auxiliary services, caches, storage APIs, and post-deploy readiness gates. Trigger when the user asks for orchestration, full-stack setup, bring-up order, runbook, dependency sequencing, AWS/Azure/GCP/generic Kubernetes streaming deployment, csp-infra plus NVCF, caches, or storage API coordination. Do not use for a single component task when the user explicitly asks only for one child skill.
+metadata:
+  author: "NVIDIA Omniverse Streaming"
 ---
 
 # Orchestrate Streaming Stack
 
 ## Overview
 
-Coordinate the full self-managed streaming deployment without duplicating the component skills. Treat this skill as the top-level runbook: choose the AWS, Azure, or generic Kubernetes path, load the correct child skills, keep state in `streaming-env.sh`, and advance only when each phase's readiness gate passes.
+Coordinate the full self-managed streaming deployment without duplicating the component skills. Treat this skill as the top-level runbook: choose the AWS, Azure, GCP, or generic Kubernetes path, load the correct child skills, keep state in `streaming-env.sh`, and advance only when each phase's readiness gate passes.
 
 Run from the `streaming-staging` repository root unless a child skill says otherwise.
 
@@ -17,7 +19,7 @@ Run from the `streaming-staging` repository root unless a child skill says other
 - Prefer generate/plan mode unless the user explicitly asks to deploy, apply, run, provision, or execute.
 - Before executing cloud-changing commands, confirm the target platform, account/subscription, region, cluster or environment name, and mode in one concise message.
 - Do not skip a readiness gate to continue the sequence. If a gate fails, stop at the failing phase, summarize the failing checks, and route to the owning child skill.
-- Keep AWS, Azure, and generic Kubernetes assumptions separate. Do not apply AKS load-balancer, ACR, Azure Blob, or Azure CNI details to EKS or generic Kubernetes. Do not apply EKS, ECR, NLB, managed node group, or IRSA details to AKS or generic Kubernetes. Do not assume generic Kubernetes has managed cloud load balancers, managed storage classes, or cloud identity integration unless the provider capability report says so.
+- Keep AWS, Azure, GCP, and generic Kubernetes assumptions separate. Do not apply AKS load-balancer, ACR, Azure Blob, or Azure CNI details to EKS or generic Kubernetes. Do not apply EKS, ECR, NLB, managed node group, or IRSA details to AKS, GKE, or generic Kubernetes. Do not apply GKE, Artifact Registry, GCS, Cloud NAT, or Workload Identity Federation details to EKS, AKS, or generic Kubernetes. Do not assume generic Kubernetes has managed cloud load balancers, managed storage classes, or cloud identity integration unless the provider capability report says so.
 
 ## Mode Detection
 
@@ -38,13 +40,13 @@ Collect or discover this context before sequencing work:
 
 | Context | Source |
 |---|---|
-| Target platform | User prompt; if missing, ask AWS, Azure, or generic Kubernetes. |
+| Target platform | User prompt; if missing, ask AWS, Azure, GCP, or generic Kubernetes. |
 | Cluster name | `streaming-env.sh`, generated env files, Terraform outputs, kube context, or user prompt. |
-| Region/location | `streaming-env.sh`, AWS/Azure CLI config, provider capability report, cluster labels, or user prompt. |
-| Account/subscription | `aws sts get-caller-identity` for AWS and for generic Kubernetes only when `deploymentProfile: aws-ec2-validation`; `az account show` for Azure. For other generic Kubernetes profiles, mark cloud account/subscription not applicable and rely on cluster/location/provider metadata. |
+| Region/location | `streaming-env.sh`, AWS/Azure/gcloud CLI config, provider capability report, cluster labels, or user prompt. |
+| Account/subscription | `aws sts get-caller-identity` for AWS and for generic Kubernetes only when `deploymentProfile: aws-ec2-validation`; `az account show` for Azure; `gcloud config get-value project` for GCP. For other generic Kubernetes profiles, mark cloud account/subscription not applicable and rely on cluster/location/provider metadata. |
 | Artifact mode | Plan, Generate, Deploy, or Recover. |
-| Storage target | Azure Blob, S3, S3-compatible object store, existing object store, generic Kubernetes storage provider, or filesystem adapter. For generic Kubernetes, consume `objectStorage` and credential mode from the provider capability report instead of assuming managed cloud identity. |
-| Cache target | OVDC, UCC, GXCache, NVCF container/proxy cache, or none. Prefer OVDC for shader cache when the workload needs Kit/write-render-worker shader caching. Treat NVCF container/proxy cache as required for ARB/validation unless the user explicitly declines registry/S3 proxy caching. |
+| Storage target | Azure Blob, S3, GCS (S3 adapter on the GCS XML API), S3-compatible object store, existing object store, generic Kubernetes storage provider, or filesystem adapter. For generic Kubernetes, consume `objectStorage` and credential mode from the provider capability report instead of assuming managed cloud identity. |
+| Cache target | OVDC, UCC, NVCF container/proxy cache, or none. Prefer OVDC for shader cache when the workload needs Kit/write-render-worker shader caching. Treat NVCF container/proxy cache as required for ARB/validation unless the user explicitly declines registry/S3 proxy caching. |
 | NVCF stack path | Existing extracted deployment or repo-local `nvcf/nvcf-self-managed-stack`, with the matching compute-plane and shared observability sibling directories. |
 
 For generic Kubernetes on cloud-hosted raw nodes, keep provider location and
@@ -68,19 +70,18 @@ Use `streaming-env.sh` at the repo root as the shared env file. If it is missing
 
 Read the child skill before performing that phase. Open only the provider or component references needed for the selected path.
 
-| Phase | Azure child skill | AWS child skill | Generic Kubernetes child skill | Notes |
-|---|---|---|---|---|
-| Base infra | `csp-infra/azure/.agents/skills/aks-bootstrap/SKILL.md` | `csp-infra/aws/.agents/skills/aws-infra/SKILL.md` | `csp-infra/generic-kubernetes/.agents/skills/generic-kubernetes-provider/SKILL.md` | Azure has a seven-stage orchestrator. AWS owns Terraform foundation plus GPU Operator. Generic Kubernetes owns raw EC2 nodes only for the `aws-ec2-validation` profile; otherwise it adopts customer-provided bare-metal nodes or an existing cluster, then validates distro, CNI, GPU stack, storage, ingress/LB, registry path, and capability report. |
-| Registry mirror | `csp-infra/azure/.agents/skills/acr-mirror/SKILL.md` | `csp-infra/aws/.agents/skills/ecr-mirror/SKILL.md` | Use the registry endpoint/path from the generic Kubernetes capability report; if mirroring needs provider-specific automation, route back to `generic-kubernetes-provider`. | Mirror after registry exists and before installs that require private pulls. |
-| NVCF prerequisites | `nvcf/.agents/skills/nvcf-self-managed-prerequisite/SKILL.md` | same | same | Installs cluster prerequisites such as KAI/SMB CSI when required by the selected NVCF stack path. |
-| NVCF control plane | `nvcf/.agents/skills/nvcf-self-managed-installation/SKILL.md` | same | same | Requires extracted stack path, helmfile 1.1.x, helm-diff, kubectl, NGC auth, and gateway domain. |
-| NVCF CLI | `nvcf/.agents/skills/nvcf-self-managed-cli/SKILL.md` | same | same | Use for post-install function lifecycle commands and CLI interaction when requested. |
-| LLS | `nvcf/.agents/skills/nvcf-lls-install/SKILL.md` with `providers/kubernetes.md` | same | same | Required for WebRTC/UDP media ingress. |
-| GXCache | `caches/.agents/skills/nvcf-gxcache/SKILL.md` with `providers/kubernetes.md` | same | same | Use when specifically requested or required by the target stack. |
-| OVDC | `caches/.agents/skills/caches-ovdc-deploy/SKILL.md` | same, adapt provider assumptions | same, adapt provider assumptions | Use for Kit/write-render-worker shader cache. The child skill is upstream-synced; keep generic Kubernetes placement integration in this orchestrator and the provider capability report. |
-| OV Content Cache | `caches/.agents/skills/caches-ovcontentcache-deploy/SKILL.md` | same | same | Use when OV Content Cache is part of the requested cache layer. |
-| NVCF container cache | `nvcf/container-cache/README.md` | same | same | Required for ARB/validation unless user explicitly declines. Install into the `container-caching` namespace. On AWS/Azure, configure registry and proxy caching backed by the CSP-native registry (ECR on AWS, ACR on Azure). On generic Kubernetes, use the registry and storage capabilities reported by `generic-kubernetes-provider`. |
-| Storage APIs | `storage/.agents/skills/ovstorage/SKILL.md`, then its `GUIDE.md` | same | same | Choose Azure/S3 production adapter, existing object store adapter, or example filesystem adapter from the storage skill's decision tree. |
+| Phase | Azure child skill | AWS child skill | GCP child skill | Generic Kubernetes child skill | Notes |
+|---|---|---|---|---|---|
+| Base infra | `csp-infra/azure/.agents/skills/aks-bootstrap/SKILL.md` | `csp-infra/aws/.agents/skills/aws-infra/SKILL.md` | `csp-infra/gcp/.agents/skills/gcp-infra/SKILL.md` | `csp-infra/generic-kubernetes/.agents/skills/generic-kubernetes-provider/SKILL.md` | Azure has a seven-stage orchestrator. AWS owns Terraform foundation plus GPU Operator. GCP `gcp-infra` delegates to `gcp-iam-vpc`, `gke-cluster`, `gke-nodes`, `gke-storage`, `gar`, `gke-gpu-operator`, and `gke-validate`. Generic Kubernetes owns raw EC2 nodes only for the `aws-ec2-validation` profile; otherwise it adopts customer-provided bare-metal nodes or an existing cluster, then validates distro, CNI, GPU stack, storage, ingress/LB, registry path, and capability report. |
+| Registry mirror | `csp-infra/azure/.agents/skills/acr-mirror/SKILL.md` | `csp-infra/aws/.agents/skills/ecr-mirror/SKILL.md` | `csp-infra/gcp/.agents/skills/gar-mirror/SKILL.md` | Use the registry endpoint/path from the generic Kubernetes capability report; if mirroring needs provider-specific automation, route back to `generic-kubernetes-provider`. | Mirror after registry exists and before installs that require private pulls. GCP mirrors into Artifact Registry. |
+| NVCF prerequisites | `nvcf/.agents/skills/nvcf-self-managed-prerequisite/SKILL.md` | same | same | same | Installs cluster prerequisites such as KAI/SMB CSI when required by the selected NVCF stack path. |
+| NVCF control plane | `nvcf/.agents/skills/nvcf-self-managed-installation/SKILL.md` | same | same | same | Requires extracted stack path, helmfile 1.1.x, helm-diff, kubectl, NGC auth, and gateway domain. |
+| NVCF CLI | `nvcf/.agents/skills/nvcf-self-managed-cli/SKILL.md` | same | same | same | Use for post-install function lifecycle commands and CLI interaction when requested. |
+| LLS | `nvcf/.agents/skills/nvcf-lls-install/SKILL.md` with `providers/kubernetes.md` | same | same | same | Required for WebRTC/UDP media ingress. |
+| OVDC | `caches/.agents/skills/caches-ovdc-deploy/SKILL.md` | same, adapt provider assumptions | same, adapt provider assumptions | same, adapt provider assumptions | Use for Kit/write-render-worker shader cache. The child skill is upstream-synced; keep generic Kubernetes placement integration in this orchestrator and the provider capability report. |
+| OV Content Cache | `caches/.agents/skills/caches-ovcontentcache-deploy/SKILL.md` | same | same | same | Use when OV Content Cache is part of the requested cache layer. |
+| NVCF container cache | `nvcf/container-cache/README.md` | same | `csp-infra/gcp/.agents/skills/gke-container-cache/SKILL.md` | same | Required for ARB/validation unless user explicitly declines. Install into the `container-caching` namespace. On AWS/Azure, configure registry and proxy caching backed by the CSP-native registry (ECR on AWS, ACR on Azure). On GCP, use `gke-container-cache`: node pulls go through GKE containerd `registryHosts`, not the chart DaemonSet. On generic Kubernetes, use the registry and storage capabilities reported by `generic-kubernetes-provider`. |
+| Storage APIs | `storage/.agents/skills/ovstorage/SKILL.md`, then its `GUIDE.md` | same | same | same | Choose Azure/S3 production adapter (GCP: S3 adapter against `https://storage.googleapis.com` with a GCS HMAC key; see `gcp-infra`), existing object store adapter, or example filesystem adapter from the storage skill's decision tree. |
 
 ## End-to-End Sequence
 
@@ -96,6 +97,7 @@ Read the child skill before performing that phase. Open only the provider or com
      toolchain before `helmfile sync`.
    - Azure: `az`, and `terraform` only if generating Terraform artifacts.
    - AWS: `aws`, `terraform`.
+   - GCP: `gcloud` with `gke-gcloud-auth-plugin`, `terraform`; `yq` and `regsync` for `gar-mirror`.
    - Registry mirroring: `skopeo` or the child skill's selected mirror backend.
 3. Source repo-local `streaming-env.sh` and `$HOME/streaming-env.sh` when present,
    then check NGC auth without printing contents. Accept either a non-empty
@@ -131,6 +133,13 @@ AWS:
 1. Load `aws-infra`.
 2. Generate or apply Terraform for VPC, subnets, EKS, node groups, IAM, and ECR.
 3. Install GPU Operator after kubeconfig works.
+
+GCP:
+
+1. Load `gcp-infra`.
+2. Generate or apply Terraform through its component skills: project APIs, VPC with secondary ranges, Cloud Router/NAT, GKE Standard regional cluster, compute and GPU node pools, GCS bucket, and Artifact Registry.
+3. Install GPU Operator with `gke-gpu-operator`, then run `gke-validate`.
+4. If an outside service allowlists by source IP, reserve a static Cloud NAT address in `gcp-iam-vpc` before requesting the allowlist.
 
 Gate: `kubectl cluster-info` succeeds, GPU nodes can become schedulable, GPU Operator is healthy, registry exists, and provider storage primitives exist or are explicitly deferred.
 
@@ -172,6 +181,7 @@ Mirror images and charts only after base infra creates the target registry.
 
 - Azure: load `acr-mirror` and mirror to ACR.
 - AWS: load `csp-infra/aws/.agents/skills/ecr-mirror/SKILL.md` and mirror to ECR.
+- GCP: load `csp-infra/gcp/.agents/skills/gar-mirror/SKILL.md` and mirror to Artifact Registry.
 - Generic Kubernetes: use the registry endpoint/path from the `generic-kubernetes-provider` capability report. If mirroring automation or registry bootstrap is missing, route back to `generic-kubernetes-provider`.
 
 Before reporting mirroring blockers, require the provider mirror skill to verify
@@ -252,7 +262,10 @@ Gate: target registry contains required images/charts for NVCF, LLS, caches, and
    `00-observability-infrastructure.yaml.gotmpl` delegates to it when its profile
    is enabled. Install shared observability once per cluster; retain
    `stateMetrics.enabled=true` for the control-profile function autoscaler.
-8. Run `helmfile template` before `helmfile sync`. When applying selector-scoped
+8. On GCP, `nvcf-cli cluster register --region` must use a region from the
+   ICMS supported list. GKE regions outside it (for example `asia-southeast2`)
+   return HTTP 400; register with the nearest listed region. See `gcp-infra`.
+9. Run `helmfile template` before `helmfile sync`. When applying selector-scoped
    phases, run the control-plane `04-upgrade-receipt.yaml.gotmpl` stage only after
    the selected phases pass; it has no `release-group` label and is otherwise
    omitted by group selectors. Verify the receipt against the source stack
@@ -269,9 +282,8 @@ validation.
 
 Install only the services required by the target workload:
 
-1. LLS for WebRTC/UDP streaming. Load the Kubernetes provider guide and apply the notes for the target cluster.
-2. GXCache only when the stack or workload requires it. When installed, validate with `helm list -n <ns> | grep -E 'helm-gxcache|gxcache'` and confirm the GXCache Deployment/StatefulSet, service, and webhook are Ready.
-3. OVDC for shader cache when Kit/write-render-worker startup shader compilation
+1. LLS for WebRTC/UDP streaming. Load the Kubernetes provider guide and apply the notes for the target cluster. On GCP, install LLS after the NVCA compute plane creates the `nvcf-backend` namespace.
+2. OVDC for shader cache when Kit/write-render-worker startup shader compilation
    needs acceleration. Install with `--set monitoring.enabled=false` when
    Prometheus CRDs (e.g. `PodMonitoring`) are not present on the cluster. For
    generic Kubernetes, consume the provider's `platformServicesOnGpuWorkers`,
@@ -300,13 +312,13 @@ Install only the services required by the target workload:
    validate with `helm list -n <ns> |
    grep -E 'helm-ddcs|ddcs-dist-kv'` and confirm the OVDC workload is Ready on
    a node eligible under the selected placement mode.
-4. UCC when object/content cache is in scope. When installed, validate with `helm list -n <ns> | grep -E 'helm-ovcontentcache|usd-content-cache'` and confirm the UCC workload is Ready.
-5. **NVCF container/proxy cache** — required for ARB/validation unless the user explicitly declines. Read `nvcf/container-cache/README.md`, install `nvcf-container-cache` into the `container-caching` namespace, configure images from the CSP-native registry (ECR on AWS, ACR on Azure), and validate the nvcf-container-cache StatefulSet, nvcf-proxy-cache, DaemonSet node runtime config, and PVCs.
+3. UCC when object/content cache is in scope. When installed, validate with `helm list -n <ns> | grep -E 'helm-ovcontentcache|usd-content-cache'` and confirm the UCC workload is Ready.
+4. **NVCF container/proxy cache** — required for ARB/validation unless the user explicitly declines. Read `nvcf/container-cache/README.md`, install `nvcf-container-cache` into the `container-caching` namespace, configure images from the CSP-native registry (ECR on AWS, ACR on Azure, Artifact Registry on GCP; on GCP follow `gke-container-cache`), and validate the nvcf-container-cache StatefulSet, nvcf-proxy-cache, DaemonSet node runtime config, and PVCs.
 
 Gate: service rollouts complete, provider LoadBalancers or Services have
 addresses, UDP 5004 is reachable for LLS, generic ingress has a streaming-safe
 timeout for `/sign_in` WebSocket/session startup, and for every cache
-component installed in this phase (GXCache, OVDC, UCC, container/proxy
+component installed in this phase (OVDC, UCC, container/proxy
 cache) the matching `helm list` release is present and its workload is
 Ready — do not report this gate as passed for a cache that was installed
 but not confirmed present in `helm list` output. When container cache is
@@ -321,6 +333,11 @@ Ready, all PVCs are Bound, and node runtime config is applied.
 3. Choose adapter:
    - S3 production adapter for AWS or S3-compatible object stores.
    - Azure production adapter for Azure.
+   - S3 production adapter for GCP, pointed at the GCS XML API
+     (`https://storage.googleapis.com`, region `auto`) with a GCS HMAC key.
+     Storage events are not supported on GCS (`storageEvents` accepts only
+     AWS SQS and Azure Service Bus); report event-driven notification checks
+     as not applicable on GCP. See `gcp-infra`.
    - Example filesystem adapter for development or custom adapter work.
    - For generic Kubernetes, choose the adapter and credentials from the
      provider capability report. Accept Kubernetes Secret, External
@@ -339,7 +356,7 @@ Run a concise acceptance pass:
 - GPU allocatable resources are visible.
 - NVCF API health and auth path are reachable.
 - LLS/streaming infrastructure pods, Services, and provider ingress/LB endpoints are ready when streaming is in scope.
-- Cache proof-of-life passes for selected cache services. For every cache installed in Phase 4 (GXCache, OVDC, UCC), confirm its Helm release is present in `helm list -n <ns>` (`helm-gxcache`/`gxcache`, `helm-ddcs`/`ddcs-dist-kv`, `helm-ovcontentcache`/`usd-content-cache` respectively) and its workload is Ready — infra is not complete if a selected cache's release cannot be found.
+- Cache proof-of-life passes for selected cache services. For every cache installed in Phase 4 (OVDC, UCC), confirm its Helm release is present in `helm list -n <ns>` (`helm-ddcs`/`ddcs-dist-kv`, `helm-ovcontentcache`/`usd-content-cache` respectively) and its workload is Ready — infra is not complete if a selected cache's release cannot be found.
 - On generic Kubernetes, OVDC has no GPU resource request, its PV topology
   matches its node, and enough CPU/memory capacity remains for the other
   declared platform services. In default CPU mode, verify the pod matches the

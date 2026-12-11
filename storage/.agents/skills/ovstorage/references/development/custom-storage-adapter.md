@@ -1,5 +1,13 @@
 # Custom Storage Adapter Development
 
+For a custom-adapter task, explicitly direct the developer to **download** the
+selected `storage-api` resource and imports from [NGC](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/omniverse/resources/storage-api)
+before generating bindings. Carry implementation through packaging an image,
+Kubernetes deployment/Service, persistence and the selected Discovery registration;
+an API sketch alone is not a deployable adapter. Verify the configured filesystem
+root is the actual persistent-volume mount. The Python example is a reference
+implementation for learning and extension, not a production backend.
+
 ## Overview
 
 The Omniverse Storage API provides gRPC and REST API specifications for the data access layer within the Omniverse platform. Using the Storage API, you can overlay a **Storage Adapter** on top of your existing storage system and interface directly with Omniverse.
@@ -224,7 +232,7 @@ docker build -f Dockerfile -t local-filesystem-service .
 **Running the container:**
 
 ```bash
-docker run -d -p=8011:8011 local-filesystem-service
+docker run --pull=never -d -p 127.0.0.1:8011:8011 local-filesystem-service
 ```
 
 Verify it is running:
@@ -240,34 +248,77 @@ curl http://localhost:8011/v1beta/capabilities/services
 
 The Storage API allows data exposure from non-standard storage backends. This section demonstrates building a simple REST service using Python and FastAPI.
 
+This is a **localhost, read-only tutorial**, not a production adapter. Copy the
+packaged [filesystem helper](../../assets/filesystem_example.py) beside the
+application. Every Stat and Read uses descriptor-relative opens that reject
+symlinks at every child component, including replacements during a request.
+This requires Unix `dir_fd`, `O_NOFOLLOW` and `O_DIRECTORY` support; unsupported
+platforms return an explicit unavailable error instead of falling back to
+resolve-then-open. Run these server examples under Linux/WSL on Windows.
+
+The configured serving root and its ancestors must remain trusted. This protects
+path traversal and symlink races, not hard links created by an untrusted writer,
+authentication or transport security. Keep file contents stable: the tutorial's
+path/timestamp identity does not implement immutable historical versions.
+[Python's descriptor-relative filesystem API](https://docs.python.org/3.13/library/os.html#os.open)
+defines the local primitive; the selected Storage contract still defines the
+service's identity and streaming requirements.
+
+The tutorial accepts relative file names such as `folder/hello.txt`, not the full
+resource URIs handled by the packaged filesystem reference implementation. HTTP
+routers decode URL path parameters once; do not apply a second URL decode.
+The route paths below are relative to the API mount. The released conformance
+client calls them under `/v1beta`; mount the application there when integrating
+with that client. This two-operation tutorial does not implement capabilities,
+authorization, writes or the other operations required for full conformance.
+
 ### Implementing Stat
 
 Install dependencies:
 
 ```
-pip install fastapi pydantic uvicorn asyncio
+pip install fastapi pydantic uvicorn
 ```
 
 Implement the stat endpoint, serving content of a local disk directory via the Storage API:
 
 ```python
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel
+from filesystem_example import (
+    InvalidResource, UnsupportedFilesystem, create_identity, path_from_identity, open_file,
+)
+
+app = FastAPI()
+STATIC_DIR = Path("./storage-data").resolve(strict=True)
+
 @app.head("/fileobject/by-address/{resource_address:path}")
 async def stat_api(resource_address: str):
-    path = os.path.join(STATIC_DIR, resource_address)
-    if os.path.exists(path):
-        size = os.path.getsize(path)
-        modification_time = datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc).isoformat()
-        metadata = Metadata(data_object_size=size, last_modified_timestamp=modification_time)
-        return JSONResponse(
-            status_code=204,
-            content=None,
-            headers={
-                "x-nvidia-omniverse-storage-metadata": metadata.model_dump_json(),
-                "x-nvidia-omniverse-storage-resource-identity": create_identity(resource_address, modification_time),
-            },
-        )
-    else:
-        raise HTTPException(status_code=404, detail=f"{path} not found on disk")
+    try:
+        with open_file(STATIC_DIR, resource_address) as source:
+            info = os.fstat(source.fileno())
+        modification_time = datetime.fromtimestamp(info.st_mtime, tz=timezone.utc).isoformat()
+        identity = create_identity(resource_address, modification_time)
+    except UnsupportedFilesystem:
+        raise HTTPException(status_code=503, detail="safe filesystem access unavailable")
+    except InvalidResource:
+        raise HTTPException(status_code=400, detail="invalid resource address")
+    except OSError:
+        raise HTTPException(status_code=404, detail="resource unavailable")
+    metadata = Metadata(data_object_size=info.st_size, last_modified_timestamp=modification_time)
+    return Response(
+        status_code=204,
+        headers={
+            "x-nvidia-omniverse-storage-metadata": metadata.model_dump_json(),
+            "x-nvidia-omniverse-storage-resource-identity": identity,
+        },
+    )
 ```
 
 Pydantic model for metadata:
@@ -280,27 +331,33 @@ class Metadata(BaseModel):
 
 ### Identity Encoding
 
-The resource identity combines the address and modification date as a base64-encoded JSON package. This emphasizes that the identity format is storage-service-specific and clients should make no assumptions about its content:
-
-```python
-def create_identity(relative_path: str, modification_time: str) -> str:
-    return binascii.b2a_base64(json.dumps({"p": relative_path, "t": modification_time}).encode("utf-8")).decode("utf-8").strip()
-```
+The helper combines the relative address and modification date as URL-safe
+base64-encoded JSON. It validates field names, types, time zone and input length
+when decoding. An identity is opaque to clients and is **not an authorization
+token**: every decoded path must still pass `open_file`. Stable contents are
+required here; a production versioned adapter must preserve the immutable version
+identified by an identity, independently of later changes at the same address.
+Both the encoded response header and the identity path parameter are limited to
+4096 characters. Addresses whose encoded identity exceeds that limit are rejected.
 
 ### Testing the Stat Endpoint
 
-Place a file `hello.txt` in the `STATIC_DIR` being served:
+Place a file `hello.txt` in `storage-data` before starting the app. Save the Python
+blocks as `app.py` (including the metadata model and Read handler below), then run:
 
+```bash
+uvicorn app:app --host 127.0.0.1 --port 8011
 ```
-> curl --head localhost:8011/object-store/by-address/hello.txt
-HTTP/1.1 204 No Content
-date: Fri, 28 Jun 2024 13:17:37 GMT
-server: uvicorn
-x-nvidia-omniverse-storage-metadata: {"resource_address":"hello.txt","resource_identity":"eyJwIjogImhlbGxvLnR4dCIsIC
-J0IjogIjIwMjQtMDYtMjhUMTM6MTI6MzUuNzY3MTM4KzAwOjAwIn0=",
-"metadata":{"data_object_size":12,"last_modified_timestamp":"2024-06-28T13:12:35.767138+00:00"}}
-content-type: application/json
+
+In another terminal:
+
+```bash
+curl --fail --head http://127.0.0.1:8011/fileobject/by-address/hello.txt
 ```
+
+Expect HTTP 204 with separate `x-nvidia-omniverse-storage-metadata` and
+`x-nvidia-omniverse-storage-resource-identity` headers. The metadata contains the
+actual byte count; the HEAD response has no body.
 
 ### Read with Streaming
 
@@ -309,40 +366,46 @@ The read operation streams the file back via the HTTP response body:
 ```python
 @app.get("/fileobject/by-identity/{resource_identity:path}")
 async def read(resource_identity: str, download_preference: Optional[str] = None):
-    relative_path = path_from_identity(urllib.parse.unquote_plus(resource_identity))
-    path = os.path.join(STATIC_DIR, relative_path)
-    if os.path.exists(path):
+    try:
+        relative_path = path_from_identity(resource_identity)
+        source = open_file(STATIC_DIR, relative_path)
+        try:
+            info = os.fstat(source.fileno())
+        except OSError:
+            source.close()
+            raise
+    except UnsupportedFilesystem:
+        raise HTTPException(status_code=503, detail="safe filesystem access unavailable")
+    except InvalidResource:
+        raise HTTPException(status_code=400, detail="invalid resource identity")
+    except OSError:
+        raise HTTPException(status_code=404, detail="resource unavailable")
 
-        def load_file():
-            with open(path, "rb") as f:
-                while chunk := f.read(1024):
-                    yield chunk
+    def load_file():
+        with source:
+            while chunk := source.read(1024):
+                yield chunk
 
-        return StreamingResponse(load_file(), media_type="application/octet-stream")
-    else:
-        raise HTTPException(status_code=404, detail=f"{path} not found on disk")
+    modification_time = datetime.fromtimestamp(info.st_mtime, tz=timezone.utc).isoformat()
+    metadata = Metadata(data_object_size=info.st_size, last_modified_timestamp=modification_time)
+    return StreamingResponse(
+        load_file(),
+        media_type="application/octet-stream",
+        headers={
+            "x-nvidia-omniverse-storage-metadata": metadata.model_dump_json(),
+            "x-nvidia-omniverse-storage-resource-identity": resource_identity,
+        },
+    )
 ```
 
 Download using the identity from the stat response:
 
-```
-curl --get localhost:8011/object-store/by-identity/eyJwIjogImhlbGxvLnR4dCIsICJ0IjogIjIwMjQtMDYtMjhUMTM6MTI6MzUuNzY3MTM4KzAwOjAwIn0= -v
-*   Trying [::1]:8011...
-*   Trying 127.0.0.1:8011...
-* Connected to localhost (127.0.0.1) port 8011
-> GET /object-store/by-identity/eyJwIjogImhlbGxvLnR4dCIsICJ0IjogIjIwMjQtMDYtMjhUMTM6MTI6MzUuNzY3MTM4KzAwOjAwIn0= HTTP/1.1
-> Host: localhost:8011
-> User-Agent: curl/8.4.0
-> Accept: */*
->
-< HTTP/1.1 200 OK
-< date: Fri, 28 Jun 2024 13:32:37 GMT
-< server: uvicorn
-< content-type: application/octet-stream
-< transfer-encoding: chunked
-<
-Hello from your demo server, this is the content of the file hello.txt!
-* Connection #0 to host localhost left intact
+```bash
+identity=$(curl --fail --silent --show-error --head \
+  http://127.0.0.1:8011/fileobject/by-address/hello.txt | \
+  awk 'tolower($1) == "x-nvidia-omniverse-storage-resource-identity:" {gsub("\r", "", $2); print $2}')
+test -n "${identity}" || exit 1
+curl --fail "http://127.0.0.1:8011/fileobject/by-identity/${identity}"
 ```
 
 ---
@@ -356,48 +419,80 @@ For the gRPC service, generate Python language bindings from the proto files (se
 Implement the service by subclassing the generated base class:
 
 ```python
-from nvidia.omniverse.storage.fileobject.v1alpha.fileobject_service_pb2_grpc import (
+import concurrent.futures
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+import grpc
+from google.protobuf import timestamp_pb2
+from nvidia.omniverse.storage.fileobject.v1beta import fileobject_pb2, fileobject_service_pb2
+from nvidia.omniverse.storage.fileobject.v1beta.fileobject_service_pb2_grpc import (
     FileObjectServiceServicer,
     add_FileObjectServiceServicer_to_server,
 )
-from service_utils import (
-    STATIC_DIR,
-    args,
-    create_identity,
+from filesystem_example import (
+    InvalidResource, UnsupportedFilesystem, create_identity, path_from_identity, open_file,
 )
+
+STATIC_DIR = Path("./storage-data").resolve(strict=True)
 
 
 class FileSystemServiceServicer(FileObjectServiceServicer):
     def Stat(self, request, context):
-        path = os.path.join(STATIC_DIR, request.resource_address)
-        if os.path.exists(path):
+        try:
+            with open_file(STATIC_DIR, request.resource_address) as source:
+                stat_result = os.fstat(source.fileno())
+            modification_time_iso = datetime.fromtimestamp(stat_result.st_mtime, tz=timezone.utc).isoformat()
+            encoded_identity = create_identity(request.resource_address, modification_time_iso)
+        except UnsupportedFilesystem:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "safe filesystem access unavailable")
+        except InvalidResource:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid resource address")
+        except OSError:
+            context.abort(grpc.StatusCode.NOT_FOUND, "resource unavailable")
+        else:
             # First build the ResourceIdentity from resource address and modification time
-            modification_time = os.path.getmtime(path)
-            modification_time_iso = datetime.fromtimestamp(modification_time, tz=timezone.utc).isoformat()
             resource_identity = fileobject_pb2.ResourceIdentity(
-                encoded_identity=create_identity(request.resource_address, modification_time_iso)
+                encoded_identity=encoded_identity
             )
             # Then create the Metadata info using google Timestamp
-            stat_result = os.stat(path)
-            modification_time_seconds = int(stat_result.st_mtime)
-            nanos = int((stat_result.st_mtime - modification_time_seconds) * 1e9)
-            timestamp = timestamp_pb2.Timestamp(seconds=int(stat_result.st_mtime), nanos=nanos)
+            seconds, nanos = divmod(stat_result.st_mtime_ns, 1_000_000_000)
+            timestamp = timestamp_pb2.Timestamp(seconds=seconds, nanos=nanos)
             metadata = fileobject_pb2.Metadata(data_object_size=stat_result.st_size, last_modified_timestamp=timestamp)
 
             # Now return the result
             return fileobject_service_pb2.StatResponse(
                 resource_info=fileobject_pb2.ResourceInfo(resource_identity=resource_identity, metadata=metadata)
             )
-        else:
-            context.abort(grpc.StatusCode.NOT_FOUND, f"file not found: {path}")
+
+    def Read(self, request, context):
+        try:
+            address = path_from_identity(request.resource_identity.encoded_identity)
+            with open_file(STATIC_DIR, address) as source:
+                info = os.fstat(source.fileno())
+                seconds, nanos = divmod(info.st_mtime_ns, 1_000_000_000)
+                yield fileobject_service_pb2.ReadResponse(metadata=fileobject_pb2.Metadata(
+                    data_object_size=info.st_size,
+                    last_modified_timestamp=timestamp_pb2.Timestamp(seconds=seconds, nanos=nanos),
+                ))
+                while chunk := source.read(1024):
+                    yield fileobject_service_pb2.ReadResponse(chunk=fileobject_pb2.Chunk(chunk=chunk))
+        except UnsupportedFilesystem:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "safe filesystem access unavailable")
+        except InvalidResource:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid resource identity")
+        except OSError:
+            context.abort(grpc.StatusCode.NOT_FOUND, "resource unavailable")
 ```
 
 ### Server Setup
 
 ```python
+if __name__ == "__main__":
     server = grpc.server(concurrent.futures.ThreadPoolExecutor(max_workers=10))
     add_FileObjectServiceServicer_to_server(FileSystemServiceServicer(), server)
-    server.add_insecure_port("[::]:50051")
+    server.add_insecure_port("127.0.0.1:50051")
     server.start()
     print(f"GRPC Server listening on port 50051 serving directory '{STATIC_DIR}'")
     server.wait_for_termination()
@@ -414,6 +509,7 @@ pip install grpcio-reflection
 Modify the server launch to include reflection:
 
 ```python
+if __name__ == "__main__":
     server = grpc.server(concurrent.futures.ThreadPoolExecutor(max_workers=10))
     add_FileObjectServiceServicer_to_server(FileSystemServiceServicer(), server)
 
@@ -421,11 +517,11 @@ Modify the server launch to include reflection:
     from grpc_reflection.v1alpha import reflection
 
     SERVICE_NAMES = (
-        nvidia.omniverse.storage.fileobject.v1alpha.fileobject_service_pb2.DESCRIPTOR.services_by_name["FileObjectService"].full_name,
+        fileobject_service_pb2.DESCRIPTOR.services_by_name["FileObjectService"].full_name,
         reflection.SERVICE_NAME,
     )
     reflection.enable_server_reflection(SERVICE_NAMES, server)
-    server.add_insecure_port("[::]:50051")
+    server.add_insecure_port("127.0.0.1:50051")
     server.start()
     print(f"GRPC Server listening on port 50051 serving directory '{STATIC_DIR}'")
     server.wait_for_termination()
@@ -497,6 +593,18 @@ The Storage API endpoint is not auto-discovered. You need the endpoint address. 
 
 > **Port distinction:** The Python reference filesystem example uses gRPC port **50051** and REST port **8011**. The NVIDIA production adapter uses gRPC port **8011** and REST port **8012**.
 
+### Delegated transfer boundary
+
+Copy the packaged [delegated_transfer.py](../../assets/delegated_transfer.py) beside the generated client and import it below. Populate APPROVED_TRANSFER_ORIGINS from the independently approved backend configuration, never from a returned URL. Compare the exact HTTPS scheme, hostname and effective port; suffix matches are not sufficient.
+
+```python
+from delegated_transfer import delegated_request, https_origin, upload_part
+
+APPROVED_TRANSFER_ORIGINS = {https_origin("https://objects.example.com")}
+```
+
+The helper preserves signed query parameters, disables ambient proxy/netrc credentials and refuses HTTP redirects, including 307/308 responses that could replay upload bodies. It supports signed URLs and non-credential transfer headers only. Authorization, Cookie, Proxy-Authorization and Host headers require a separately verified provider-specific flow; do not forward the Storage-service token or reuse its authenticated session. Keep TLS verification enabled. Its timeout is an adjustable tutorial budget, not a service default. Close streaming responses after consumption. See the [Requests API](https://requests.readthedocs.io/en/latest/api/#requests.request) for transport options.
+
 ### Stat (HEAD)
 
 ```python
@@ -519,7 +627,7 @@ Stream data directly via the HTTP response body:
 ```python
 def download_via_body(example_server_address: str, resource_address: str, destination_file_name: str):
     api_url = example_server_address + f"/by-address/{urllib.parse.quote_plus(resource_address)}?download_preference=body"
-    response = requests.get(api_url, stream=True)
+    response = requests.get(api_url, stream=True, allow_redirects=False)
     if response.status_code == 200:
         with open(destination_file_name, "wb") as downloaded_file:
             for chunk in response.iter_content(chunk_size=None):
@@ -536,19 +644,21 @@ For scalable environments, the service may return a redirect:
 ```python
 def download_via_redirect(example_server_address: str, resource_address: str, destination_file_name: str):
     api_url = example_server_address + f"/by-address/{urllib.parse.quote_plus(resource_address)}?download_preference=redirect"
-    response = requests.get(api_url, stream=True)
+    response = requests.get(api_url, stream=True, allow_redirects=False)
     if response.status_code == 300:
         redirection_properties = json.loads(response.content)
-        redirected_response = requests.get(
-            redirection_properties["redirect_target_url"], headers=redirection_properties["additional_headers"], stream=True
-        )
-        if redirected_response.status_code == 200:
-            with open(destination_file_name, "wb") as downloaded_file:
-                for chunk in redirected_response.iter_content(chunk_size=None):
-                    downloaded_file.write(chunk)
-            print(f"finished writing to file {destination_file_name}")
-        else:
-            print(f"Error downloading {resource_address} after redirection, result code is {redirected_response.status_code}")
+        with delegated_request(
+            "GET", redirection_properties["redirect_target_url"],
+            allowed_origins=APPROVED_TRANSFER_ORIGINS,
+            headers=redirection_properties["additional_headers"], stream=True,
+        ) as redirected_response:
+            if redirected_response.status_code == 200:
+                with open(destination_file_name, "wb") as downloaded_file:
+                    for chunk in redirected_response.iter_content(chunk_size=None):
+                        downloaded_file.write(chunk)
+                print(f"finished writing to file {destination_file_name}")
+            else:
+                print(f"Error downloading {resource_address} after redirection, result code is {redirected_response.status_code}")
     else:
         print(f"Error downloading {resource_address}, result code is {response.status_code}")
 ```
@@ -560,7 +670,7 @@ A complete flexible download client handling both body and redirect responses:
 ```python
 def download(example_server_address: str, resource_address: str, destination_file_name: str):
     api_url = example_server_address + f"/by-address/{urllib.parse.quote_plus(resource_address)}"
-    response = requests.get(api_url, stream=True)
+    response = requests.get(api_url, stream=True, allow_redirects=False)
     if response.status_code == 200:
         with open(destination_file_name, "wb") as downloaded_file:
             for chunk in response.iter_content(chunk_size=None):
@@ -568,20 +678,21 @@ def download(example_server_address: str, resource_address: str, destination_fil
         print(f"finished writing to file {destination_file_name}")
     elif response.status_code == 300:
         redirection_properties = json.loads(response.content)
-        if redirection_properties["method"] == "get":
-            redirected_response = requests.get(redirection_properties["redirect_target_url"], stream=True)
-        elif redirection_properties["method"] == "post":
-            redirected_response = requests.post(redirection_properties["redirect_target_url"], stream=True)
-        else:
-            raise RuntimeError(f"Download verb {redirection_properties['method']} not implemented")
+        if redirection_properties["method"] not in {"get", "post"}:
+            raise RuntimeError("Unsupported download method")
+        with delegated_request(
+            redirection_properties["method"], redirection_properties["redirect_target_url"],
+            allowed_origins=APPROVED_TRANSFER_ORIGINS,
+            headers=redirection_properties["additional_headers"], stream=True,
+        ) as redirected_response:
 
-        if redirected_response.status_code == 200:
-            with open(destination_file_name, "wb") as downloaded_file:
-                for chunk in redirected_response.iter_content(chunk_size=None):
-                    downloaded_file.write(chunk)
-            print(f"finished writing to file {destination_file_name}")
-        else:
-            print(f"Error downloading {resource_address} after redirection, result code is {redirected_response.status_code}")
+            if redirected_response.status_code == 200:
+                with open(destination_file_name, "wb") as downloaded_file:
+                    for chunk in redirected_response.iter_content(chunk_size=None):
+                        downloaded_file.write(chunk)
+                print(f"finished writing to file {destination_file_name}")
+            else:
+                print(f"Error downloading {resource_address} after redirection, result code is {redirected_response.status_code}")
     else:
         print(f"Error downloading {resource_address}, result code is {response.status_code}")
 ```
@@ -600,6 +711,7 @@ def upload(address: str, upload_preference: str | None, content: IO[bytes]):
 
     write_response = requests.put(
         f"{BASE_URL}/fileobject/by-address/{quote_plus(address)}",
+        allow_redirects=False,
         data=content,
         headers={
             "Expect": "100-continue",
@@ -634,8 +746,9 @@ def upload(address: str, upload_preference: str | None, content: IO[bytes]):
 
 ```python
 def _write_via_redirect(address: str, params: WriteRedirectParams, content: IO[bytes]):
-    response = requests.request(
+    response = delegated_request(
         url=params["redirect_target_url"],
+        allowed_origins=APPROVED_TRANSFER_ORIGINS,
         method=params["method"].upper(),
         headers={h["name"]: h["value"] for h in params["additional_headers"]},
         data=content,
@@ -646,6 +759,7 @@ def _write_via_redirect(address: str, params: WriteRedirectParams, content: IO[b
     requested_headers = {name.lower() for name in params["completion_header_names"]}
     completion = requests.post(
         f"{BASE_URL}/fileobject/by-address/{quote_plus(address)}/redirect/complete",
+        allow_redirects=False,
         json={
             "additional_headers": [
                 {"name": response_key, "value": response.headers[response_key]}
@@ -671,6 +785,7 @@ def _write_via_multipart(address: str, params: MultipartUploadParams, content: I
     if total_part_count > 1:
         response = requests.post(
             f"{BASE_URL}/fileobject/by-address/{quote_plus(address)}/multipart/prepare",
+        allow_redirects=False,
             json={
                 "upload_id": params["upload_id"],
                 "part_number": 1,
@@ -685,6 +800,7 @@ def _write_via_multipart(address: str, params: MultipartUploadParams, content: I
 
     response = requests.post(
         f"{BASE_URL}/fileobject/by-address/{quote_plus(address)}/multipart/complete",
+        allow_redirects=False,
         json={
             "upload_id": params["upload_id"],
             "parts": [
@@ -886,14 +1002,19 @@ def download(
                     elif reply.HasField("chunk"):
                         destination_file.write(reply.chunk.chunk)
                     elif reply.HasField("redirect"):
-                        redirected_response = requests.get(reply.redirect.redirect_target_url, stream=True)
-                        if redirected_response.ok:
-                            for chunk in redirected_response.iter_content(chunk_size=None):
-                                destination_file.write(chunk)
-                            print(f"Done downloading from webserver file {destination_file_name} written!")
-                            return
-                        else:
-                            raise Exception(f"{reply.redirect.redirect_target_url} failed to download")
+                        with delegated_request(
+                            "GET", reply.redirect.redirect_target_url,
+                            allowed_origins=APPROVED_TRANSFER_ORIGINS,
+                            headers={header.name: header.value for header in reply.redirect.additional_headers},
+                            stream=True,
+                        ) as redirected_response:
+                            if redirected_response.ok:
+                                for chunk in redirected_response.iter_content(chunk_size=None):
+                                    destination_file.write(chunk)
+                                print(f"Done downloading from webserver file {destination_file_name} written!")
+                                return
+                            else:
+                                raise Exception("Delegated download failed")
                     else:
                         raise Exception(f"Unexpected reply {reply}")
                 print(f"Done downloading via grpc, file {destination_file_name} written!")
@@ -967,8 +1088,9 @@ def upload(channel: Channel, address: str, upload_preference: str | None, conten
 
 ```python
 def _write_via_redirect(service: FileObjectServiceStub, address: str, parameters: WriteRedirectProperties, content: IO[bytes]):
-    response = requests.request(
+    response = delegated_request(
         url=parameters.redirect_target_url,
+        allowed_origins=APPROVED_TRANSFER_ORIGINS,
         method=_upload_method_to_string(parameters.method),
         headers={header.name: header.value for header in parameters.additional_headers},
         data=content,
@@ -1037,6 +1159,7 @@ def _write_part(redirect: WriteRedirectProperties, part: int, content: SupportsR
             Header(name=name, value=value)
             for name, value in upload_part(
                 url=redirect.redirect_target_url,
+                allowed_origins=APPROVED_TRANSFER_ORIGINS,
                 method=_upload_method_to_string(redirect.method),
                 upload_headers=dict([(header.name, header.value) for header in redirect.additional_headers]),
                 return_headers=[name for name in redirect.completion_header_names],

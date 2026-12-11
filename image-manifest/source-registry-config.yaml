@@ -37,6 +37,7 @@ upstream_plugins:
       cert-manager-controller: "quay.io/jetstack"
       cert-manager-startupapicheck: "quay.io/jetstack"
       cert-manager-webhook: "quay.io/jetstack"
+      envoy: "docker.io/envoyproxy"
       k8s: "docker.io/alpine"
       nats-box: "docker.io/natsio"
       nats-server: "docker.io/synadia"

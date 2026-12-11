@@ -403,13 +403,19 @@ Content-Type: application/json
 
 ### REST API Error Codes
 
-| Status | Condition                                                           | Example Body                                                    |
-|--------|---------------------------------------------------------------------|-----------------------------------------------------------------|
-| 401    | Missing, invalid, or expired bearer or principal token              | `{"detail": "The principal token is expired."}`                 |
-| 403    | Caller unauthorized to check permissions for the specified principal | *(empty body)*                                                  |
-| 413    | Request body exceeds maximum size                                   | `{"detail": "Maximum allowed size is 4MB"}`                     |
-| 422    | Invalid request body (missing/malformed fields)                     | `{"detail": "'principal' field is required."}`                  |
-| 429    | Too many requests (may include `Retry-After` header)                | `{"detail": "Too many requests have been set. Try again later."}` |
+| Status | Condition |
+|--------|-----------|
+| 400 | Parsed payload violates field constraints, including a missing required action |
+| 401 | Missing, invalid, or expired authentication credentials |
+| 403 | Caller unauthorized to check permissions for the specified payload |
+| 429 | Rate limited; the gRPC error table also maps oversized requests to REST 429 |
+| 500 | Unexpected server error |
+
+Use the selected contract's `ErrorString` response model from the
+[beta.1 REST manual](https://docs.omniverse.nvidia.com/ovstorage/permission-api/1.0.0-beta.1/rest-api.html),
+rather than inventing a body or fixed size limit. The
+[gRPC error table](https://docs.omniverse.nvidia.com/ovstorage/permission-api/1.0.0-beta.1/grpc.html#permission-api-grpc-error-conditions)
+provides the oversized-request mapping; the REST table does not explicitly list it.
 
 ---
 
@@ -417,193 +423,13 @@ Content-Type: application/json
 
 ### Protobuf Definition
 
-```protobuf
-//SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-//SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-
-syntax = "proto3";
-package nvidia.omniverse.permission.v1beta;
-
-import "google/protobuf/struct.proto";
-
-option go_package = "github.com/nvidia/omniverse/permissions/v1beta";
-option java_multiple_files = true;
-option java_outer_classname = "PermissionServiceProto";
-option java_package = "com.nvidia.omniverse.permissions.v1beta";
-
-// Defines APIs for checking authorization rules for other services.
-service PermissionService {
-  // Checks if the specified principal is allowed
-  // to run an operation on the specified object.
-  rpc CheckPermission(CheckPermissionRequest) returns (CheckPermissionResponse);
-
-  // Checks if all specified actions are allowed.
-  rpc CheckPermissionBatch(CheckPermissionBatchRequest) returns (CheckPermissionBatchResponse);
-}
-
-// The message for request for checking if the specified principal (user or service)
-// has access to perform a service operation.
-message CheckPermissionRequest {
-  // The info about a user or a service that tries to perform an operation.
-  // Can be omitted if included in the token passed in the Authorization header.
-  optional Principal principal = 1;
-
-  // An operation to be performed.
-  Action action = 2;
-
-  // An object representing a resource that the principal tries to operate on.
-  optional Resource resource = 3;
-
-  // Extra information about the operation,
-  // e.g. the ID address and geolocation of the caller.
-  optional google.protobuf.Struct context = 4;
-}
-
-// Represents the information about the authorized principal.
-message Principal {
-  // The unique identifier of this principal (the "sub" claim from the token).
-  string sub = 1;
-
-  // Other information from the principal token.
-  google.protobuf.Struct info = 2;
-}
-
-// Represents the information about the authorized operation.
-message Action {
-  // The operation name.
-  string name = 1;
-
-  // The service name where the operation will be performed.
-  string service = 2;
-}
-
-// Represents the information about a resource being used for authorization
-message Resource {
-  // Unique identifier of this resource.
-  string id = 1;
-
-  // The type used for resource classification.
-  string type = 2;
-
-  // Resource information that may be required to evaluate the authorization policy.
-  optional google.protobuf.Struct data = 3;
-}
-
-// The message with authorization check results.
-// Returns the authorization decision and optionally the reason why this decision has been made.
-message CheckPermissionResponse {
-  // Defines if the request is allowed or denied for the principal
-  Decision decision = 1;
-
-  // The message returned for explicit denials.
-  // If omitted, then "deny" is implicit - the service could not find any rules for the specified request.
-  optional string reason = 2;
-}
-
-// Defines an authorization decision that must be taken by the service
-enum Decision {
-  // Unset value.
-  DECISION_UNSPECIFIED = 0;
-
-  // Defines an explicit or implicit "deny" decision.
-  // The corresponding reason field can be checked to determine if deny is explicit.
-  DECISION_DENY = 1;
-
-  // Defines an explicit "allow" decision.
-  DECISION_ALLOW = 2;
-
-  // Defines that action evaluation has been skipped due to a condition match.
-  DECISION_SKIP = 3;
-}
-
-// The message for making multiple authorization checks in one single request.
-// This is a batched version of CheckPermissionRequest message.
-message CheckPermissionBatchRequest {
-  // Specifies how batches and actions must be evaluated
-  optional Condition condition = 1;
-
-  // Defines multiple authorization requests done by CheckPermissionBatch rpc
-  repeated CheckPermissionBatch batches = 2;
-}
-
-// Defines the condition specifying how batches and actions in CheckPermissionBatchRequest
-// must be evaluated.
-enum Condition {
-  // Evaluates all requests in batches similarly to individual requests.
-  // The summary is compiled similarly to "and" condition but does not stop the evaluation
-  // after first "deny".
-  CONDITION_UNSPECIFIED = 0;
-
-  // Checks if any of the actions is allowed.
-  CONDITION_OR = 1;
-
-  // Checks if all specified actions are allowed.
-  // Stops after the first "deny" decision.
-  CONDITION_AND = 2;
-}
-
-// Represents one authorization check done in CheckPermissionBatchRequest.
-message CheckPermissionBatch {
-  // The info about a user or a service that tries to perform an operation.
-  // Can be omitted if included in the token passed in the Authorization header.
-  optional Principal principal = 1;
-
-  // Operations checked for the principal against the specified resource.
-  repeated Action actions = 2;
-
-  // A JSON object representing a resource that the principal tries to operate on.
-  optional Resource resource = 3;
-
-  // Extra information about the operation,
-  // e.g. the ID address and geolocation of the caller.
-  optional google.protobuf.Struct context = 4;
-}
-
-// The message with batched authorization results for CheckPermissionBatchRequest.
-message CheckPermissionBatchResponse {
-  // The summary decision about all actions in all batches
-  // specified in CheckPermissionBatchRequest
-  optional CheckPermissionBatchResponseSummary summary = 1;
-
-  // Defines responses for each batch specified in CheckPermissionBatchRequest
-  // (the order is preserved).
-  repeated ResourceActionDecisionBatch decisions = 2;
-}
-
-// The summary for all authorization checks made in CheckPermissionBatchRequest.
-// Specified only if `condition` is set in CheckPermissionBatchRequest.
-message CheckPermissionBatchResponseSummary {
-  // Defines if the request is allowed or denied for all actions specified
-  // in CheckPermissionBatchRequest
-  Decision decision = 1;
-
-  // The message returned for explicit denials.
-  // If omitted, then "deny" is implicit - the service could not find any rules for the specified request.
-  optional string reason = 2;
-}
-
-// The message that contains results for CheckPermissionBatch.
-message ResourceActionDecisionBatch {
-  // Represents a decision for each action specified in CheckPermissionBatch.
-  repeated ResourceActionDecision results = 1;
-}
-
-// The message that contains results for one service action check made in CheckPermissionBatch message.
-message ResourceActionDecision {
-  // An operation name specified in CheckPermissionBatch.
-  string action = 1;
-
-  // The service name specified in `action` for CheckPermissionBatch.
-  string service = 2;
-
-  // Defines if the request is allowed or denied for the specified action
-  Decision decision = 3;
-
-  // The message returned for explicit denials.
-  // If omitted, then "deny" is implicit - the service could not find any rules for the specified request.
-  optional string reason = 4;
-}
-```
+Obtain the protobuf definitions and their imports from the [Permission API
+resource on NGC](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/omniverse/resources/permission-api).
+Use `permission-api:1.0.0-beta.1` from the [released NGC resource inventory](../changelog.md#api-resources),
+then generate bindings from the acquired resource. The
+[Permission API documentation](https://docs.omniverse.nvidia.com/ovstorage/permission-api/1.0.0-beta.1/index.html)
+describes the corresponding contract. Keep its license and notices with that resource; the skill package's
+license does not relicense it. This reference does not bundle the protocol source.
 
 ### gRPC Authentication
 
@@ -611,20 +437,23 @@ Clients should pass authentication via the `Authorization` metadata key in Beare
 
 ### gRPC Error Handling
 
-**Client errors** that return an explicit `DECISION_DENY` in the response (not a gRPC error):
+An evaluated policy denial returns `OK` with `DECISION_DENY`. Invalid requests
+must be rejected before policy evaluation, including a missing required `action`.
+Follow the [beta.1 gRPC error definitions](https://docs.omniverse.nvidia.com/ovstorage/permission-api/1.0.0-beta.1/grpc.html#permission-api-grpc-error-conditions):
 
-- `action` is not specified in `CheckPermissionRequest` or `CheckPermissionBatch`
-- `resource` is not specified but required for evaluation
-- `action` or `resource` is unknown by the underlying authorization system
-- Caller is unauthorized to check permissions for the specified `principal`
+| Condition | gRPC status |
+|-----------|-------------|
+| Malformed request or violated field constraints | `INVALID_ARGUMENT` |
+| Missing, invalid, or expired authentication credentials | `UNAUTHENTICATED` |
+| Forbidden delegated-principal check when the implementation rejects the call | `PERMISSION_DENIED` |
+| Oversized request or rate limit | `RESOURCE_EXHAUSTED` |
+| Unexpected server error | `INTERNAL` |
 
-**Critical errors** that return standard gRPC status codes:
-
-| Condition                                                          | gRPC Status Code              |
-|--------------------------------------------------------------------|-------------------------------|
-| Missing, invalid, or expired bearer or principal token             | `GRPC_STATUS_UNAUTHENTICATED` |
-| Request body exceeds maximum size                                  | `GRPC_STATUS_RESOURCE_EXHAUSTED` |
-| Too many requests (client must slow down)                          | `GRPC_STATUS_RESOURCE_EXHAUSTED` |
+**Documentation conflict:** the REST page requires 403 for a forbidden
+delegated-principal check, while the gRPC page permits `OK` with deny as an
+alternative and requires transport parity. Resolve this against the selected
+contract and implementation; do not treat that exception as permission to accept
+malformed requests or claim consistent transport behavior without verification.
 
 ---
 
@@ -639,118 +468,28 @@ The Permission Service supports two storage backends for policies and metadata.
 | `postgres`            | Read-write | PostgreSQL backend (default). Full CRUD for policies.                       |
 | `config-file`         | Read-only  | YAML files on disk. Auto-reloads on file change. Write operations return "not supported". |
 
-### Helm Chart Configuration
+### Configure the NVIDIA implementation separately
 
-All storage settings live under the `database` section in Helm values:
+Implementing the `permission-api:1.0.0-beta.1` decision contract does not require
+copying the NVIDIA service's database layout or management APIs. For deploying
+that implementation, follow [Permission Service deployment](../deployment/production-adapter-stack.md#permission-service-optional)
+and the versioned [0.0.53 database configuration](https://docs.omniverse.nvidia.com/ovstorage/permission-service/0.0.53/database-configuration.html).
 
-```yaml
-database:
-  type: "config-file"       # or "postgres"
+For policy authoring, read [Cedar entities and policy scopes](https://docs.omniverse.nvidia.com/ovstorage/permission-service/0.0.53/policy-language.html).
+Use the configured service, principal and resource types; do not invent `User` or
+`Resource` entity names from generic Cedar examples. Each policy entry contains
+one statement. Scope inference controls policy retrieval; it is not the final
+authorization decision. Include allowed and denied fixtures and administrator
+access checks before broadening policy grants.
 
-  # Initialization data for policies and metadata.
-  # The chart creates a ConfigMap and mounts these as files inside the container.
-  # In config-file mode, these files are used as the storage backend.
-  # In postgres mode, policies are loaded as system policies on startup.
-  init:
-    policies:
-      - policy: "permit(principal, action, resource);"
-    metadata:
-      services:
-        - name: "my-service"
+The Helm initialization field is `database.init.services`; the standalone metadata
+file has a `services` root. They are different inputs. Read their exact formats
+before translating between them. Avoid unrestricted starter permits in reusable
+production configuration.
 
-  # Postgres settings (ignored when type is "config-file")
-  postgres:
-    host: "postgres-host"
-    port: 5432
-    user: "postgres"
-    # ... other postgres settings
-```
-
-When `database.init.policies` or `database.init.metadata` are provided, the chart creates a ConfigMap mounted at `/etc/permission-config/`. The `INIT_POLICIES_FILE` and `INIT_METADATA_FILE` environment variables are set to the mounted file paths automatically.
-
-- In **config-file** mode: these files are the read-only storage backend. The `database.postgres` settings are ignored.
-- In **postgres** mode: policies from `database.init.policies` are loaded as system policies on startup.
-
-### Environment Variables
-
-| Variable             | Description                              |
-|----------------------|------------------------------------------|
-| `DATABASE_TYPE`      | `postgres` or `config-file`              |
-| `INIT_POLICIES_FILE` | Path to the policy YAML file on disk     |
-| `INIT_METADATA_FILE` | Path to the metadata YAML file on disk   |
-
-### Cedar Policy Format
-
-#### Policy File
-
-Each entry under `policies` must contain a `policy` field with exactly one Cedar policy statement. Scope fields (`principal`, `action`, `resource`) are inferred automatically from Cedar text.
-
-```yaml
-policies:
-  # Global permit -- no constraints, applies to everything
-  - policy: "permit(principal, action, resource);"
-
-  # Scoped to a specific action
-  - policy: 'permit(principal, action == Action::"my-service:read", resource);'
-
-  # Scoped to action + principal + resource
-  - policy: >-
-      permit(
-        principal == User::"user123",
-        action == Action::"my-service:write",
-        resource == Resource::"my-service:document/doc1"
-      );
-
-  # Cedar policy with a "when" condition
-  - policy: >-
-      permit(principal, action, resource)
-      when { principal.sub == "admin" && resource.tag == "public" };
-
-  # Cedar policy with an "unless" condition -- no constraints (global)
-  - policy: >-
-      forbid(principal, action, resource)
-      unless { principal.sub == "superadmin" };
-```
-
-#### Scope Inference
-
-Every stored policy has three optional scopes: **principal**, **action**, and **resource**. When an authorization request arrives, the service fetches all policies whose scopes match:
-
-- **Exact equality** in Cedar sets the scope. For example, `principal == Principal::"alice"` sets the principal scope to `alice`; `action == Action::"storage:read"` sets the action scope to `storage:read`.
-- **Non-exact constraints** (e.g. `in`, `is`, lists with multiple values, or unconstrained) leave the scope unset, making the policy **global** for that scope -- fetched regardless of the request value.
-- A fully unconstrained policy like `permit(principal, action, resource);` is global for all three scopes.
-
-Scopes control which policies are **fetched**; Cedar text controls the final **allow/deny decision**.
-
-Each policy entry must contain exactly one Cedar statement. Multiple statements in a single entry cause a loading failure.
-
-#### Metadata File
-
-The metadata file defines services and their capabilities:
-
-```yaml
-services:
-  - name: "<service_name>"
-    principal:
-      idClaim: "<claim>"                     # optional, JWT claim used as principal ID
-    actions:                                  # optional, list of action names
-      - "<action_name>"
-    resourceTypes:                            # optional, list of resource types
-      - type: "<resource_type>"
-        evaluationPriority: "<permit|forbid>" # optional, defaults to "forbid"
-```
-
-**Metadata example:**
-
-```yaml
-services:
-  - name: "my-service"
-    principal:
-      idClaim: "sub"
-    actions:
-      - "read"
-      - "write"
-    resourceTypes:
-      - type: "document"
-        evaluationPriority: "forbid"
-```
+The chart uses `database.init.policies` and `database.init.services` to prepare
+initialization files mounted at `/etc/permission-config/`, referenced by
+`INIT_POLICIES_FILE` and `INIT_METADATA_FILE`. The environment variable name does
+not imply a `database.init.metadata` Helm key. Follow the selected chart
+[deployment definition](https://docs.omniverse.nvidia.com/ovstorage/permission-service/0.0.53/deployment.html)
+for config-file versus Postgres initialization behavior.

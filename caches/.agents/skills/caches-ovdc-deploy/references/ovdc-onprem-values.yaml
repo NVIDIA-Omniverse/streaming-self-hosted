@@ -1,4 +1,4 @@
-# OVDC 6.0.1 PVC example; adapt capacity, memory and placement to the workload.
+# OVDC 6.0.3 PVC example; adapt capacity, memory and placement to the workload.
 # See ovdc-eks-values.yaml for a configuration reference only.
 # Choose site storage/placement independently; no AWS dependency or node label.
 # Required: STORAGE_CLASS, passed as storage.volume.storageClassName by the script.

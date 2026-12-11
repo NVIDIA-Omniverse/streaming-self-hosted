@@ -1,4 +1,4 @@
-# OVCC chart 4.0.4 / image 3.0.2; S3 backend example with TLS enabled.
+# OVCC chart 4.0.5 / image 3.0.5; S3 backend example with TLS enabled.
 # See ovcc-eks-s3-values.yaml as a reference, not an AWS or sizing requirement.
 # Uses node-local emptyDir storage; select nodes backed by local SSD and size
 # the cache to their available ephemeral capacity. Cache is lost on pod recreation.
@@ -6,7 +6,7 @@
 # Enable ServiceMonitor only if the cluster has its CRD and a compatible scraper.
 replicaCount: 1
 image:
-  tag: 3.0.2
+  tag: 3.0.5
 persistence:
   mode: ephemeral
   volumes:

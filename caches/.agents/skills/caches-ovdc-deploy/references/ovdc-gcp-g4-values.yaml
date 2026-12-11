@@ -1,4 +1,4 @@
-# Omniverse Derived Cache (OVDC), ovderivedcache chart 6.0.1.
+# Omniverse Derived Cache (OVDC), ovderivedcache chart 6.0.3.
 # Use chart-owned CPU/RAM presets; Kubernetes memory requests include headroom.
 # Keep this values layer on every helm upgrade, or merge it into canonical values.
 # Release/service name: ovdc; namespace default: ovdc.

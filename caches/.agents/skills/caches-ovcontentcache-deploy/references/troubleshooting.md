@@ -1,7 +1,7 @@
 
 # OVCC Troubleshooting
 
-Distilled from operational runbooks. Each pattern is symptom → root cause → fix. Use during conversation when the user describes a problem. This skill uses chart 4.0.4 with `usd-content-cache:3.0.2`. These patterns originated with UCC; confirm the symptoms and deployed image before applying them.
+Distilled from operational runbooks. Each pattern is symptom → root cause → fix. Use during conversation when the user describes a problem. This skill uses chart 4.0.5 with `usd-content-cache:3.0.5`. These patterns originated with UCC; confirm the symptoms and deployed image before applying them.
 
 ## Metadata cache undersizing
 

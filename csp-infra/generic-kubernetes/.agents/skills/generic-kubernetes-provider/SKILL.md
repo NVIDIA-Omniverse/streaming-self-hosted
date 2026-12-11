@@ -1,6 +1,8 @@
 ---
 name: generic-kubernetes-provider
 description: Build and validate a repeatable generic Kubernetes platform on raw EC2 instances for self-managed streaming stack deployments. Use when the target platform is generic-kubernetes, when provisioning EC2 instances as Kubernetes nodes, installing Kubernetes with a customer-selected distro such as kubeadm, RKE2, k3s, Talos, or another conformant Kubernetes distribution, installing GPU/networking/storage/ingress/registry primitives, or generating a platform capability report for orchestrate-streaming-stack.
+metadata:
+  author: "NVIDIA Omniverse Streaming"
 ---
 
 # Generic Kubernetes Provider

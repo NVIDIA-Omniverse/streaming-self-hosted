@@ -1,6 +1,8 @@
 ---
 name: acr-mirror
 description: Generates a bash script that mirrors manifest-listed NVCF images and optional Helm charts into separate Azure Container Registry namespaces. Resolves source registries, HTTP Helm repositories, chart aliases, and source-only artifacts from `image-manifest/source-registry-config.yaml`; supports regsync or az acr import for images; and rejects target tag collisions before writing to ACR. Use after the `acr` foundation skill and before `nvcf-self-managed-installation`. Trigger for ACR population, NGC-to-ACR mirroring, regsync, az acr import, air-gapped Helm charts, or image-manifest synchronization.
+metadata:
+  author: "NVIDIA Omniverse Streaming"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -180,10 +182,6 @@ nvcf-self-managed-stack:
     - 2.2.2-nv-1
     - 2.5.1-nv-1.1.0
   helm-nvcf-cassandra: 0.11.1                         # chart artifact — skipped in image pass
-gxcache:
-  gxcache-init: 1e47f722
-  gxcache-service: b206ce39
-  helm-gxcache: 0.8.2
 lls:
   gdn-streaming: 2.0.1
   streaming-proxy: 2.0.1
@@ -277,7 +275,6 @@ declare -A DEFAULT_SOURCE_REGISTRY=(
   ["nvcf-compute-plane-stack"]="nvcr.io/0651155215864979/ncp-dev"
   ["nvcf-observability-stack"]="nvcr.io/0651155215864979/ncp-dev"
   ["container_cache"]="nvcr.io/0651155215864979/ncp-dev"
-  ["gxcache"]="nvcr.io/0833294136851237/nvcf-ncp-staging"
   ["lls"]="nvcr.io/0795883928596950"
   ["ucc"]="nvcr.io/nvidia/omniverse"
   ["ddcs"]="nvcr.io/nvidia/omniverse"

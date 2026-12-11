@@ -3,8 +3,8 @@
 
 OVCC 4.0.x renames the chart `usd-content-cache` (UCC 3.0.3) to `ovcontentcache`
 and changes the rendered Kubernetes defaults. The container repository remains
-`usd-content-cache`. This skill also selects the `3.0.2` security patch by
-overriding the 4.0.4 chart's default image `3.0.1`.
+`usd-content-cache`. This skill pins image `3.0.5`, the default of chart
+4.0.5, which rejects older image tags.
 
 Keep the image selection in your maintained upgrade values file, along with
 any installation-specific settings that must carry forward:
@@ -12,7 +12,7 @@ any installation-specific settings that must carry forward:
 ```yaml
 # ovcc-upgrade-values.yaml
 image:
-  tag: "3.0.2"
+  tag: "3.0.5"
 ```
 
 Pass this file on every upgrade. Compatibility mode preserves resource names;
@@ -39,7 +39,7 @@ StatefulSet and fails the upgrade with a message telling you to enable
 
 ```bash
 helm upgrade <release> "${CACHES_HELM_REPO_NAME}/ovcontentcache" \
-  --version 4.0.4 \
+  --version 4.0.5 \
   --namespace <namespace> \
   -f ovcc-upgrade-values.yaml \
   --set compat.useUccDefaults=true \
@@ -66,7 +66,7 @@ explicitly. Note the values key rename `service.ucc.*` → `service.cache.*`:
 
 ```bash
 helm upgrade <release> "${CACHES_HELM_REPO_NAME}/ovcontentcache" \
-  --version 4.0.4 \
+  --version 4.0.5 \
   --namespace <namespace> \
   -f ovcc-upgrade-values.yaml \
   --set compat.useUccDefaults=true \
@@ -90,7 +90,7 @@ Disable it only once telemetry confirms zero traffic on the legacy URL.
 
 ## Default OVCC names (fresh install, for reference)
 
-| Surface | UCC 3.0.3 | OVCC 4.0.4 default |
+| Surface | UCC 3.0.3 | OVCC 4.0.5 default |
 |---|---|---|
 | Chart name | `usd-content-cache` | `ovcontentcache` |
 | K8s name root | `usd-content-cache` | `ovcc` (chart `nameOverride`) |

@@ -222,7 +222,7 @@ fi
 
 ### Step 4 — Helm install
 
-Install OVDC via the 6.0.1 chart, passing the reference values file that matches
+Install OVDC via the 6.0.3 chart, passing the reference values file that matches
 the target platform (`CACHE_PLATFORM`) and cache storage mode. The chart generates the ConfigMap, StatefulSet,
 and headless Service from the values file. The chart does not create a
 ServiceMonitor; use the separate PodMonitoring step for GKE. Do not hand-roll those manifests.
@@ -230,10 +230,10 @@ ServiceMonitor; use the separate PodMonitoring step for GKE. Do not hand-roll th
 ```bash
 set -euo pipefail
 CACHES_HELM_REPO_NAME="${CACHES_HELM_REPO_NAME:-nvidia-omniverse}"
-OVDC_CHART_VERSION="${OVDC_CHART_VERSION:-6.0.1}"
+OVDC_CHART_VERSION="${OVDC_CHART_VERSION:-6.0.3}"
 OVDC_IMAGE_REGISTRY="${OVDC_IMAGE_REGISTRY:-nvcr.io}"
 OVDC_IMAGE_REPOSITORY="${OVDC_IMAGE_REPOSITORY:-nvidia/omniverse/ovderivedcache}"
-OVDC_IMAGE_TAG="${OVDC_IMAGE_TAG:-6.0.1}"
+OVDC_IMAGE_TAG="${OVDC_IMAGE_TAG:-6.0.3}"
 OVDC_REPLICAS="${OVDC_REPLICAS:-1}"
 OVDC_MEMORY_PROFILE="${OVDC_MEMORY_PROFILE:-}"
 

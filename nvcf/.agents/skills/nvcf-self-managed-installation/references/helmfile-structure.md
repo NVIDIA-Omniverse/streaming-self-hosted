@@ -163,9 +163,10 @@ From lowest to highest priority:
 
 Enable the LLM addon before creating or invoking functions with
 `functionType: "LLM"`. The addon deploys `llm-request-router` and
-`llm-api-gateway`, adds the `llm.invocation.<domain>` route when Gateway API
-ingress is enabled, and configures workers to use the LLM sidecar. The Helmfile
-condition is `addons.llm.enabled`. Do not use the obsolete `llm.enabled` path.
+`llm-api-gateway`, adds the `llm.<domain>` and `llm.invocation.<domain>` routes
+when Gateway API ingress is enabled, and configures workers to use the LLM
+sidecar. The Helmfile condition is `addons.llm.enabled`. Do not use the
+obsolete `llm.enabled` path.
 
 For a single-node isolated test cluster, add this configuration to
 `environments/<env>.yaml` before applying the stack:
@@ -204,9 +205,9 @@ the required replica count and the managed TLS configuration. The
 `workload.stargateQUICInsecure` setting enables plaintext worker transport and
 must not be used in production.
 
-The request router uses `power-of-two` when no load-balancer configuration is
+The request router uses `power-of-n` when no load-balancer configuration is
 set. Configure other routing methods with the
-[LLM Request Router Load Balancing](https://github.com/NVIDIA/nvcf/blob/main/docs/user/llm-request-router-load-balancing.md)
+[LLM Request Router Load Balancing](https://github.com/NVIDIA/nvcf/blob/main/docs/self-managed/llm-request-router-load-balancing.md)
 guide.
 
 If the sidecar image is mirrored outside the stack's default image registry and

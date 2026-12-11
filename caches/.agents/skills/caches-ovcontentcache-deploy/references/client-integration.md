@@ -1,7 +1,7 @@
 
 # OVCC Client Integration
 
-When OVCC is deployed as part of a MEGA simulation stack, additional configuration is required for OmniClient and storage-service compatibility. This skill uses chart 4.0.4 with `usd-content-cache:3.0.2`. The deployment guide describes this security patch as having no configuration or behavior changes; the client requirements below carry forward from UCC.
+When OVCC is deployed as part of a MEGA simulation stack, additional configuration is required for OmniClient and storage-service compatibility. This skill uses chart 4.0.5 with `usd-content-cache:3.0.5`. The client requirements below carry forward from UCC.
 
 ## TLS Required for OmniClient < v2.68.1
 
@@ -59,14 +59,16 @@ For GCS backends, set `nginx.backends.gcs.proxyPass: "https://$host"` to ensure 
 
 ## storage-service Environment Variables
 
-storage-service must be configured to route through OVCC and skip self-signed
-cert verification for the self-signed OVCC cert. Keep the required env vars in
-the canonical simulation Helm values artifact described at the top of SKILL.md
-(the storage-service env var table). The env var **names** (`UCC_PROXY`,
-`UCC_PROXY_SSL_VERIFYCERT`, `UCC_PROXY_SSL_VERIFYHOST`) are part of the
-storage-service contract and are unchanged; only the URL value points at the
-`ovcc` service. If any value is missing, update that values artifact before
-deploying OVCC.
+storage-service must be configured to route its own backend calls through OVCC
+and skip verification of the self-signed OVCC cert. Keep the required env vars
+in the canonical simulation Helm values artifact described at the top of
+SKILL.md (the storage-service env var table). The env var **names**
+(`UCC_PROXY`, `UCC_PROXY_SSL_VERIFYCERT`) are part of the storage-service
+contract and are unchanged; only the URL value points at the `ovcc` service.
+Set `UCC_PROXY_SSL_VERIFYCERT="insecure"`: from storage-service 1.2.4,
+`"false"` no longer disables verification and every call fails with
+`dispatch failure`. `UCC_PROXY_SSL_VERIFYHOST` is no longer read. If any
+value is missing, update that values artifact before deploying OVCC.
 
 ## OmniClient Environment Variables
 

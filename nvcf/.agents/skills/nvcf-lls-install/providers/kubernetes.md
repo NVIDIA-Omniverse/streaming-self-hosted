@@ -27,8 +27,8 @@ assumption in this shared skill.
 | Namespace | `gdn-streaming` |
 | Helm chart | `https://helm.ngc.nvidia.com/nvidia/omniverse/charts/gdn-streaming-3.0.0.tgz` |
 | Chart version | `3.0.0` |
-| Source image | `nvcr.io/nvidia/omniverse/streaming-proxy:4.0.2` |
-| Optional TURN image | `nvcr.io/nvidia/omniverse/turn:4.0.2` |
+| Source image | `nvcr.io/nvidia/omniverse/streaming-proxy:4.0.3` |
+| Optional TURN image | `nvcr.io/nvidia/omniverse/turn:4.0.3` |
 | TLS certificate-hook image | `nvcr.io/nvidia/nvcf/nvcf-openbao:2.6.2-nv-1.3.4` |
 | Internal media listener | UDP `5004` for the documented chart; confirm the rendered listener contract. |
 | Advertised public media port | Resolve from the actual external listener or direct NodePort; no shared default. |
@@ -61,7 +61,7 @@ Render one provider-specific values file before install. The values must set:
 | Values path | Required meaning |
 |---|---|
 | `gnatUdp.image.repository` | Registry/repository for `streaming-proxy` after optional mirroring. |
-| `gnatUdp.image.tag` | `4.0.2`. |
+| `gnatUdp.image.tag` | `4.0.3`. |
 | `gnatUdp.image.pullPolicy` | Usually `IfNotPresent` for immutable mirrors, `Always` while validating mutable tags. |
 | `lbDns` | Public hostname or IP advertised to WebRTC clients. Prefer DNS when clients reject IP literals. |
 | `gnatUdp.env.lbPort` | Externally reachable UDP port, derived below. Do not assume a top-level `env.lbPort` override changes the rendered advertisement. |
@@ -89,7 +89,7 @@ Optional values:
   below. TLS requires a hostname-matching certificate trusted by the client.
 - `tcpTurn.port=3478`, `tcpTurn.tlsPort=5349`, and
   `tcpTurn.serverDomain=<public TURN host>`.
-- `tcpTurn.image.repository` and `tcpTurn.image.tag=4.0.2` for the mirrored or
+- `tcpTurn.image.repository` and `tcpTurn.image.tag=4.0.3` for the mirrored or
   directly pulled `turn` image.
 
 The install snippet resolves TURN from `tcpTurn.enabled` in `LLS_VALUES_FILE`,
@@ -138,7 +138,7 @@ tcpTurn:
 Set `tcpTurn.certSetup.certBase64` to the base64 PEM certificate chain and
 private key in a protected, untracked `LLS_SECRETS_FILE`. Pass that file to both
 render and install commands below. The hook needs `/bin/sh` and `bao`;
-`turn:4.0.2` has no shell and cannot be reused as the hook image. It runs in
+`turn:4.0.3` has no shell and cannot be reused as the hook image. It runs in
 `vault-system` using service account `openbao-server-initialize-cluster` and
 Secret `openbao-server-root-token`. The current hook logs the stored bundle;
 restrict those logs and never copy them into review evidence or transcripts.

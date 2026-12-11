@@ -1,6 +1,8 @@
 ---
 name: caches-ovcontentcache-deploy
-description: Deploy NVIDIA Omniverse Content Cache (OVCC) alongside a MEGA simulation stack. Covers evaluation, sizing (NGINX queue-depth model), configuration for GCS/S3/Azure backends, Helm install from NGC (chart ovcontentcache v4.0.4), TLS setup, in-place upgrade from UCC 3.0.3, and wiring to write-render-worker and storage-service. MEGA does not use Nucleus; always disable it. Use when deploying OVCC for MEGA — whether exploring fit, sizing replicas, or ready to install.
+description: Deploy NVIDIA Omniverse Content Cache (OVCC) alongside a MEGA simulation stack. Covers evaluation, sizing (NGINX queue-depth model), configuration for GCS/S3/Azure backends, Helm install from NGC (chart ovcontentcache v4.0.5), TLS setup, in-place upgrade from UCC 3.0.3, and wiring to write-render-worker and storage-service. MEGA does not use Nucleus; always disable it. Use when deploying OVCC for MEGA — whether exploring fit, sizing replicas, or ready to install.
+metadata:
+  author: "NVIDIA Omniverse contributors"
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -20,28 +22,31 @@ description: Deploy NVIDIA Omniverse Content Cache (OVCC) alongside a MEGA simul
 | Reference files | `references/ovcc-*.yaml` |
 | Env vars | `OVCC_NAMESPACE`, `OVCC_CHART_VERSION`, `OVCC_IMAGE_REPOSITORY` |
 | **NGC chart path** | `ovcontentcache` (catalog name — this is the only place `ovcontentcache` appears in commands) |
-| **Container image repo** | `usd-content-cache`, image tag `3.0.2` |
+| **Container image repo** | `usd-content-cache`, image tag `3.0.5` |
 
 Do NOT rename the Helm release, namespace, or image to `ovcontentcache`. The
 chart `ovcontentcache` renders Kubernetes names under `nameOverride` (default
 `ovcc`); installing with release `ovcc` collapses `<release>-<name>` to `ovcc`,
 giving endpoint `ovcc.ovcc.svc.cluster.local:14128`.
 
-**Pin chart `4.0.4` and container image `3.0.2`.** The `ovcontentcache` chart name does not exist
-before `v4.0.3` (earlier tags are `ovcc`/`ov-cc`); `v4.0.4` is the first stable
-post-rename chart. Its default container version is still `3.0.1`, so the
-bundled platform values explicitly set `image.tag: "3.0.2"` as recommended by
-the [deployment guide](https://docs.omniverse.nvidia.com/ovcaches/ovcontentcache/latest/deploy.html#updating-the-container-image).
+**Pin chart `4.0.5` and container image `3.0.5`.** The `ovcontentcache` chart name does not exist
+before `v4.0.3` (earlier tags are `ovcc`/`ov-cc`). Chart `4.0.5` defaults to
+container `3.0.5` and rejects older `x.y.z` image tags, so do not carry the
+`3.0.2` override used with chart `4.0.4` forward. The bundled platform values
+still set `image.tag: "3.0.5"` explicitly so the rendered image is reviewable
+(see the [deployment guide](https://docs.omniverse.nvidia.com/ovcaches/ovcontentcache/latest/deploy.html#updating-the-container-image)).
 Keep that tag in the maintained values file passed as `OVCC_VALUES_FILE` for
-installs and upgrades. The guide describes `3.0.2` as a security patch with no
-configuration or behavior changes. Record any release-manifest discrepancy;
-this skill's default deployment uses `3.0.2`. If the user explicitly requests
+installs and upgrades. Record any release-manifest discrepancy;
+this skill's default deployment uses `3.0.5`. If the user explicitly requests
 a different manifest-pinned image, record that exception in the values file
 and review output. Render and inspect the resulting image reference.
 
 **Storage-service must be wired for OVCC before this skill is considered
-complete.** OVCC only works when storage-service returns presigned URL redirects
-and sends upstream requests through the OVCC proxy. This skill does not create a
+complete.** Client download caching needs storage-service to return presigned
+URL redirects; clients then fetch through OVCC via `OMNICLIENT_HTTP_PROXY`.
+`UCC_PROXY` additionally sends storage-service's own backend calls (list, stat,
+writes, deletes) through OVCC to keep them under backend request-rate limits.
+This skill does not create a
 separate storage-service values file. Instead, verify that the simulation Helm
 values artifact used for every install and upgrade contains these
 storage-service env vars (the env var **names** are part of the storage-service
@@ -51,8 +56,17 @@ contract and are unchanged from UCC; only the URL value points at `ovcc`):
 |---|---|
 | `STORAGE_SERVICE_S3__READ_REDIRECT_SIZE` | `"0"` |
 | `UCC_PROXY` | `https://ovcc.<OVCC_NAMESPACE>.svc.cluster.local:14128` |
-| `UCC_PROXY_SSL_VERIFYCERT` | `"false"` |
-| `UCC_PROXY_SSL_VERIFYHOST` | `"false"` |
+| `UCC_PROXY_SSL_VERIFYCERT` | `"insecure"` |
+
+**storage-service 1.2.4 and later:** `UCC_PROXY_SSL_VERIFYCERT="false"` (or
+`0`) no longer disables TLS verification of the proxy connection (storage-core
+0.11.0-alpha.3, OMPE-105840). Only `"insecure"` does. With `"false"`, the TLS
+handshake to OVCC's self-signed certificate fails and every storage call
+returns HTTP 500 `dispatch failure`. `UCC_PROXY_SSL_VERIFYHOST` is no longer
+read; remove it. For production, keep verification on instead: give OVCC a
+certificate with `ovcc.<OVCC_NAMESPACE>.svc.cluster.local` in its SANs and set
+`SSL_CERT_FILE` on storage-service to a bundle with the public CAs plus the
+OVCC CA (the file replaces the system CA list).
 
 If any value is missing, stop and add it to the simulation values artifact
 before deploying OVCC. Do not keep these keys in a one-off values layer that may
@@ -130,7 +144,7 @@ Use the decision tree in `references/sizing-detail.md` to determine whether OVCC
 Based on the user's answers, determine which backends to enable. Communicate what you're configuring and why:
 
 - OVCC is a pass-through proxy. Clients send their own credentials (presigned URLs for S3/GCS, SAS tokens for Azure, JWTs for Nucleus). OVCC does not store storage credentials.
-- At chart v4.0.4 the `azure`, `s3`, `gcs`, and `nucleus` backends are all enabled (`include: true`) by default. Explicitly disable every backend you are not using to avoid an unused listener and to avoid the OpenResty startup failure `"proxy_cache" zone "<name>" is unknown` (a cache zone is declared but its backend/volume is absent). The reference values files already disable the unused backends for their permutation.
+- At chart v4.0.5 the `azure`, `s3`, `gcs`, and `nucleus` backends are all enabled (`include: true`) by default. Explicitly disable every backend you are not using to avoid an unused listener and to avoid the OpenResty startup failure `"proxy_cache" zone "<name>" is unknown` (a cache zone is declared but its backend/volume is absent). The reference values files already disable the unused backends for their permutation.
 - In PVC mode, each enabled backend gets its own PVC for cache isolation. It can be
   configured to use a single PVC.
 
@@ -162,7 +176,7 @@ Collect remaining inputs:
 - `NGC_API_KEY` (from environment — verify access to the selected OVCC charts and images)
 - `CACHES_HELM_REPO` and `CACHES_HELM_REPO_NAME` (use defaults in `references/script-template.md`; select a customer mirror explicitly, optionally using `helm repo list`)
 - `OVCC_IMAGE_REPOSITORY` (default `nvidia/omniverse/usd-content-cache`; resolve independently of the chart URL for a customer mirror)
-- `OVCC_CHART_VERSION` (default `4.0.4`)
+- `OVCC_CHART_VERSION` (default `4.0.5`)
 - `GCS_HMAC_ACCESS_KEY_ID` and `GCS_HMAC_SECRET_ACCESS_KEY` (if GCS backend; provision HMAC keys from your GCS project)
 
 **Use the reference values files** in `references/` as the base for the
@@ -278,7 +292,7 @@ not assemble the same values inline as `--set` flags in the script.
 
 Per-backend semantics the reference files do not capture:
 
-- **GCS** uses HMAC keys (S3-compatible XML API). The script must create a `gcs-hmac-credentials` secret from `GCS_HMAC_ACCESS_KEY_ID` and `GCS_HMAC_SECRET_ACCESS_KEY` environment variables. Provision those HMAC keys from the GCS project that stores the simulation assets. GCS is enabled by default at chart v4.0.4 — disable it explicitly when unused.
+- **GCS** uses HMAC keys (S3-compatible XML API). The script must create a `gcs-hmac-credentials` secret from `GCS_HMAC_ACCESS_KEY_ID` and `GCS_HMAC_SECRET_ACCESS_KEY` environment variables. Provision those HMAC keys from the GCS project that stores the simulation assets. GCS is enabled by default at chart v4.0.5 — disable it explicitly when unused.
 - **S3** uses presigned URLs. Clients include `X-Amz-*` query parameters. No OVCC-side credentials secret needed.
 - **Azure Blob** uses SAS tokens. Clients include `sv`, `sp`, `sr`, `se`, `sig` query parameters. No OVCC-side credentials secret needed.
 - **Nucleus** runs on port 14129 and can coexist with any cloud backend. Add it as another entry in `persistence.volumes[]` and `nginx.proxyCache.paths[]`. **MEGA does not use Nucleus** — always set `nginx.backends.nucleus.include: false`. For non-MEGA deployments only: set `nginx.backends.nucleus.bridgeResolver` when using Unbound DNS (e.g. `unbound-dns-addon.ovcc-unbound.svc.cluster.local:53`); HTTP/2 is not supported on the Nucleus port; optional JWT via `Omni-Tenant-Token` header is forwarded but not validated.
@@ -298,7 +312,7 @@ Gather these during the conversation. Do not present this as a form to the user.
 | `CACHES_HELM_REPO` | Always | Public Helm repo: `https://helm.ngc.nvidia.com/nvidia/omniverse`; override for a customer mirror. |
 | `CACHES_HELM_REPO_NAME` | Always | Alias registered in temporary Helm configuration for each chart operation (default `nvidia-omniverse`). Existing user entries are preserved. |
 | `CACHES_HELM_USERNAME`, `CACHES_HELM_PASSWORD` | Authenticated customer mirrors only | Scoped mirror credentials. The public NGC repository uses `NGC_API_KEY`; that key is not sent to customer mirrors. |
-| `OVCC_CHART_VERSION` | Always (default: `4.0.4`) | Chart `ovcontentcache` version from repo `image-manifest/manifest.yaml` key `ovcc.helm-ovcontentcache`. |
+| `OVCC_CHART_VERSION` | Always (default: `4.0.5`) | Chart `ovcontentcache` version from repo `image-manifest/manifest.yaml` key `ovcc.helm-ovcontentcache`. |
 | `OVCC_IMAGE_REGISTRY` | Always (default: `nvcr.io`) | Registry hostname only. Do NOT include org path. |
 | `OVCC_IMAGE_REPOSITORY` | Always | Default `nvidia/omniverse/usd-content-cache`; set the actual image path independently when using a customer mirror. |
 | `REPLICA_COUNT` | Always | Computed in Phase 4 |
@@ -315,8 +329,8 @@ Generate the deployment script following the full template in `references/script
 1. **Preflight** — validate `CLUSTER_NAME`, `ZONE` (cloud platforms only), `NGC_API_KEY`, `GCP_PROJECT_ID` (GKE), `CACHES_HELM_REPO`, `CACHES_HELM_REPO_NAME`, and `OVCC_IMAGE_REPOSITORY` (use public defaults or explicit customer mirrors); export `NGC_API_KEY`; check HMAC vars only when GCS is enabled; verify `kubectl cluster-info`.
 2. **Storage mode and StorageClass check** — read `persistence.mode` from the maintained values file (requires Python with PyYAML). For PVC mode, require a site-selected class on-prem and check the EKS default or explicit override exists. For ephemeral mode, skip StorageClass checks and overrides; verify node-local SSD backing, capacity, and placement before deployment. Do not create cloud storage on-prem.
 3. **Namespace + secrets** — create namespace; create `ngc-secret` via a Python heredoc (no `$` reaches the shell); create self-signed `ovcc-tls`; create `gcs-hmac-credentials` only when GCS is enabled.
-4. **Helm install** — install chart `${CACHES_HELM_REPO_NAME}/ovcontentcache` with `--version ${OVCC_CHART_VERSION}`; pass `-f "${OVCC_VALUES_FILE}"` containing `image.tag: "3.0.2"`; reserve `--set` for `replicaCount`, `image.registry`, `image.repository`, `image.pullSecrets[0].name`, `tls.secretName`, and optional `persistence.storageClassName`.
-5. **Validation** — pod image is `usd-content-cache:3.0.2` in the selected registry/org, pod status, bound PVCs in PVC mode or cache `emptyDir` volumes in ephemeral mode, log tail per replica, port-forward healthz + cache_metrics. The container is distroless; no `kubectl exec`.
+4. **Helm install** — install chart `${CACHES_HELM_REPO_NAME}/ovcontentcache` with `--version ${OVCC_CHART_VERSION}`; pass `-f "${OVCC_VALUES_FILE}"` containing `image.tag: "3.0.5"`; reserve `--set` for `replicaCount`, `image.registry`, `image.repository`, `image.pullSecrets[0].name`, `tls.secretName`, and optional `persistence.storageClassName`.
+5. **Validation** — pod image is `usd-content-cache:3.0.5` in the selected registry/org, pod status, bound PVCs in PVC mode or cache `emptyDir` volumes in ephemeral mode, log tail per replica, port-forward healthz + cache_metrics. The container is distroless; no `kubectl exec`.
 6. **Scale (`--scale N`)** — `helm upgrade --reuse-values -f "${OVCC_VALUES_FILE}"` with new `replicaCount`, retaining the explicit image tag.
 7. **Teardown (`--teardown`)** — uninstall release; delete secrets; delete PVCs; delete namespace.
 
@@ -326,10 +340,10 @@ Use the exact code blocks in `references/script-template.md`; do not paraphrase 
 
 After generating the script, verify:
 
-- [ ] Chart path is `ovcontentcache` and `--version` is `4.0.4` (or a later `4.0.x`/`4.x`); image repository resolves to `usd-content-cache`, not `ovcontentcache`
+- [ ] Chart path is `ovcontentcache` and `--version` is `4.0.5` (or a later `4.0.x`/`4.x`); image repository resolves to `usd-content-cache`, not `ovcontentcache`
 - [ ] In PVC mode, any `STORAGE_CLASS` override matches the target cloud + machine family in `references/cloud-knowledge.md` > Cross-Cloud Quick Reference > Storage class per cloud and is verified to exist before install; ephemeral mode skips this check and requires verified node-local backing and capacity
 - [ ] `image.repository` is set via `--set` from the agent-resolved `OVCC_IMAGE_REPOSITORY` literal — defaults to the public `nvidia/omniverse/usd-content-cache` path
-- [ ] The maintained values file sets `image.tag: "3.0.2"`; install and upgrade commands pass it with `-f`, and the rendered pod image uses that tag (or a documented user-selected exception)
+- [ ] The maintained values file sets `image.tag: "3.0.5"`; install and upgrade commands pass it with `-f`, and the rendered pod image uses that tag (or a documented user-selected exception)
 - [ ] Only selected backends have `include=true`; others `include=false` (including `gcs`, which defaults on); Nucleus explicitly disabled if unused
 - [ ] Each enabled backend has its own cache volume (`persistence.volumes[]`) and cache path (`nginx.proxyCache.paths[]`); volume indices sequential
 - [ ] NGC pull secret uses literal `$oauthtoken` as username

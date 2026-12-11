@@ -7,11 +7,11 @@
 # them, which leaves orphan PVCs that cannot bind. Disable every backend you do not use.
 #
 # The chart is "ovcontentcache" but the container image stays "usd-content-cache"
-# with security-patch tag 3.0.2; chart 4.0.4 otherwise defaults to image 3.0.1.
+# with tag 3.0.5, the chart 4.0.5 default; the chart rejects older image tags.
 #
 # Usage:
 #   helm install ovcc nvidia-omniverse/ovcontentcache \
-#     --version 4.0.4 \
+#     --version 4.0.5 \
 #     -f ovcc-gcp-g4-s3-gcs-values.yaml \
 #     --set image.repository=<org>/usd-content-cache \
 #     --set image.pullSecrets[0].name=ngc-secret \
@@ -29,7 +29,7 @@
 replicaCount: 1
 
 image:
-  tag: "3.0.2"
+  tag: "3.0.5"
 
 persistence:
   # Pinned to hyperdisk-extreme on GKE g4: at 128 GiB, hyperdisk-extreme
