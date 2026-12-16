@@ -9,8 +9,8 @@ skills:
     images:
       streaming-proxy:
         source: nvcr.io/nvidia/omniverse/streaming-proxy
-        tag: 4.0.3
-        provider_validation_wrapper_tag: 4.0.3
+        tag: 4.0.4
+        provider_validation_wrapper_tag: 4.0.4
       turn:
         source: nvcr.io/nvidia/omniverse/turn
         tag: 4.0.3

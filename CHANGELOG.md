@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 26.12.1
+
+See `image-manifest/manifest.yaml` for the complete chart and container image
+version set for this release.
+
+### Updated
+
+- LLS streaming proxy: `4.0.3` → `4.0.4`. TURN stays at `4.0.3`.
+
 ## 26.12.0
 
 See `image-manifest/manifest.yaml` for the complete chart and container image
