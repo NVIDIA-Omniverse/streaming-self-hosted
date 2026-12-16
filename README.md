@@ -9,7 +9,7 @@ Use this repository with an agent that supports skills. Start at the repository
 root for end-to-end orchestration, or open a component directory when you only
 want one part of the stack.
 
-## Release 26.12.0
+## Release 26.12.1
 
 Use [image-manifest/manifest.yaml](image-manifest/manifest.yaml) for this
 release's chart and container image versions,

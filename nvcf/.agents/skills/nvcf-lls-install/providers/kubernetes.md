@@ -27,7 +27,7 @@ assumption in this shared skill.
 | Namespace | `gdn-streaming` |
 | Helm chart | `https://helm.ngc.nvidia.com/nvidia/omniverse/charts/gdn-streaming-3.0.0.tgz` |
 | Chart version | `3.0.0` |
-| Source image | `nvcr.io/nvidia/omniverse/streaming-proxy:4.0.3` |
+| Source image | `nvcr.io/nvidia/omniverse/streaming-proxy:4.0.4` |
 | Optional TURN image | `nvcr.io/nvidia/omniverse/turn:4.0.3` |
 | TLS certificate-hook image | `nvcr.io/nvidia/nvcf/nvcf-openbao:2.6.2-nv-1.3.4` |
 | Internal media listener | UDP `5004` for the documented chart; confirm the rendered listener contract. |
@@ -61,7 +61,7 @@ Render one provider-specific values file before install. The values must set:
 | Values path | Required meaning |
 |---|---|
 | `gnatUdp.image.repository` | Registry/repository for `streaming-proxy` after optional mirroring. |
-| `gnatUdp.image.tag` | `4.0.3`. |
+| `gnatUdp.image.tag` | `4.0.4`. |
 | `gnatUdp.image.pullPolicy` | Usually `IfNotPresent` for immutable mirrors, `Always` while validating mutable tags. |
 | `lbDns` | Public hostname or IP advertised to WebRTC clients. Prefer DNS when clients reject IP literals. |
 | `gnatUdp.env.lbPort` | Externally reachable UDP port, derived below. Do not assume a top-level `env.lbPort` override changes the rendered advertisement. |
