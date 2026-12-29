@@ -76,6 +76,9 @@ All other manifest group names map to the plugin key obtained by replacing
 hyphens with underscores. This covers groups such as
 `nvcf-observability-stack` without another hand-maintained case entry.
 
+`component_source_registries.<name>` overrides the group's `source_registry` for
+that image or chart only, for example the cert-manager, Envoy, and NATS images.
+
 If the config file exists, do not use stale hardcoded defaults. If the config
 file is missing, fall back only to documented environment overrides:
 
@@ -229,6 +232,21 @@ source_registry_for_group() {
   return 1
 }
 
+# Per-component overrides in source-registry-config.yaml, such as
+# component_source_registries.<name>. Returns 1 when none is configured.
+config_component_value() {
+  local group="$1" field="$2" name="$3" plugin value
+  [[ -f "$SOURCE_REGISTRY_CONFIG" ]] || return 1
+  while IFS= read -r plugin; do
+    value="$(yq -r ".upstream_plugins.\"$plugin\".\"$field\".\"$name\" // \"\"" "$SOURCE_REGISTRY_CONFIG")"
+    if [[ -n "$value" && "$value" != "null" ]]; then
+      printf '%s' "${value%/}"
+      return 0
+    fi
+  done < <(plugin_for_group "$group")
+  return 1
+}
+
 # Some plugins serve their helm charts over an HTTP helm repo (helm_repo_url in
 # source-registry-config.yaml) rather than as OCI artifacts under source_registry.
 # For those groups the chart name drops the manifest's "helm-" prefix and the
@@ -328,7 +346,8 @@ for group in "${SELECTED_GROUPS[@]}"; do
     else
       repo="${TARGET_IMAGE_REPOSITORY}/${name}"
     fi
-    source="${source_registry}/${name}:${tag}"
+    component_registry="$(config_component_value "$group" component_source_registries "$name" || true)"
+    source="${component_registry:-$source_registry}/${name}:${tag}"
     target="${ECR_REGISTRY}/${repo}:${tag}"
 
     printf '%s\n' "$repo" >> "$REPOS"
