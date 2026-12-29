@@ -47,6 +47,8 @@ upstream_plugins:
   nvcf_compute_plane_stack:
     gitlab_project_path: "NVIDIA/nvcf"
     source_registry: "nvcr.io/nvidia/nvcf"
+    component_source_registries:
+      nats-server-config-reloader: "docker.io/natsio"
   
   # NVCF observability stack (OpenTelemetry + VictoriaMetrics)
   nvcf_observability_stack:
