@@ -218,8 +218,8 @@ destroy: check-versions
 ifndef HELMFILE_SELECTOR
 	@echo ">>> Deleting namespaces... $(NAMESPACES)"
 	@for ns in $(NAMESPACES); do \
-		if kubectl get namespace "$$ns" >/dev/null 2>&1; then \
-			kubectl delete namespace "$$ns" --wait=true; \
+		if kubectl $(KUBECONFIG_FLAG) get namespace "$$ns" >/dev/null 2>&1; then \
+			kubectl $(KUBECONFIG_FLAG) delete namespace "$$ns" --wait=true; \
 		fi; \
 	done
 	@echo ">>> Namespace cleanup complete."
