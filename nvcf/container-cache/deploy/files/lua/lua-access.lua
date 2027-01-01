@@ -183,10 +183,31 @@ local function access_upstream_resource()
         -- and is accessible.
         return ngx.HTTP_OK
     elseif res.status == ngx.HTTP_FORBIDDEN then
-        -- AWS doesn't return a body for Forbidden errors, so we can return
-        -- the response immediately and close the connection.
         ngx.status = res.status
-        ngx.header = res.headers
+        -- Keep OpenResty's header proxy intact. NGINX generates the error
+        -- response, so upstream framing, connection, and discarded-body
+        -- headers do not apply.
+        local skip = {
+            connection = true, ["keep-alive"] = true, upgrade = true,
+            ["transfer-encoding"] = true, ["content-length"] = true,
+            ["content-encoding"] = true, ["content-md5"] = true,
+            ["content-range"] = true, digest = true,
+            ["content-digest"] = true, ["repr-digest"] = true,
+            trailer = true, te = true, ["proxy-authenticate"] = true,
+            ["proxy-authorization"] = true,
+        }
+        local res_headers = res.headers or {}
+        local connection = res_headers["Connection"] or res_headers["connection"] or ""
+        if type(connection) == "table" then connection = table.concat(connection, ",") end
+        for token in connection:gmatch("[^,%s]+") do
+            skip[string.lower(token)] = true
+        end
+        for name, value in pairs(res_headers) do
+            local lower = string.lower(name)
+            if not skip[lower] and not lower:match("^x%-amz%-checksum%-") then
+                ngx.header[name] = value
+            end
+        end
         ngx.log(ngx.WARN, "request forbidden")
         return ngx.exit(res.status)
     else
